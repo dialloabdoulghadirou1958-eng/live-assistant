@@ -1,0 +1,93 @@
+import 'package:flutter/services.dart' show DeviceOrientation, SystemChrome, SystemUiMode;
+import 'package:material_ui/material_ui.dart';
+
+import 'app/theme.dart';
+import 'screens/api_key_setup_screen.dart';
+import 'screens/home_screen.dart';
+import 'screens/settings_screen.dart';
+import 'services/audio_service.dart';
+import 'services/live_audio_service.dart';
+import 'services/live_session_manager.dart';
+import 'services/secure_store.dart';
+import 'services/user_settings.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  // Une conversation vocale est une expérience portrait : on verrouille
+  // l'orientation pour éviter de couper le micro/pied de lecture lors d'une
+  // rotation accidentelle.
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+    DeviceOrientation.portraitDown,
+  ]);
+  final settings = UserSettings(secureStore: FlutterSecureStore());
+  await settings.load();
+  runApp(LiveAssistantApp(settings: settings));
+}
+
+class LiveAssistantApp extends StatefulWidget {
+  const LiveAssistantApp({super.key, required this.settings});
+
+  final UserSettings settings;
+
+  @override
+  State<LiveAssistantApp> createState() => _LiveAssistantAppState();
+}
+
+class _LiveAssistantAppState extends State<LiveAssistantApp> {
+  late final AudioService _audio = AudioService();
+  late final LiveSessionManager _manager = LiveSessionManager(
+    settings: widget.settings,
+    audio: _audio,
+  );
+
+  @override
+  void dispose() {
+    _manager.dispose();
+    _audio.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: widget.settings,
+      builder: (context, _) {
+        return MaterialApp(
+          title: 'Live Assistant',
+          theme: AppTheme.light(),
+          darkTheme: AppTheme.dark(),
+          themeMode: widget.settings.themeMode,
+          debugShowCheckedModeBanner: false,
+          // Adaptation mobile : on borne l'échelle de texte système (1.45x
+          // max) pour que les grandes polices d'accessibilité n'éjectent
+          // jamais l'orbe ni le dock hors de l'écran.
+          builder: (context, child) {
+            final clamped = TextScaler.linear(
+              MediaQuery.textScalerOf(context).scale(100).clamp(85.0, 145.0) /
+                  100.0,
+            );
+            return MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: clamped),
+              child: child!,
+            );
+          },
+          home: !widget.settings.hasApiKey
+              ? ApiKeySetupScreen(settings: widget.settings)
+              : HomeScreen(manager: _manager, settings: widget.settings),
+          routes: {
+            // Named route kept for deep-testing convenience.
+            'settings': (_) => SettingsScreen(settings: widget.settings),
+          },
+        );
+      },
+    );
+  }
+}
+
+// Re-exported for widget tests that need a fresh manager per test.
+LiveSessionManager createManagerForTest({
+  required UserSettings settings,
+  required LiveAudioService audio,
+}) => LiveSessionManager(settings: settings, audio: audio);

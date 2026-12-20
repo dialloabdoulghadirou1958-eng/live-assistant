@@ -1,0 +1,227 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:gemini_live/gemini_live.dart';
+
+import 'package:jumia/app/theme.dart';
+import 'package:jumia/models/transcript_entry.dart' show LiveSessionUiState;
+import 'package:jumia/screens/api_key_setup_screen.dart';
+import 'package:jumia/screens/home_screen.dart';
+import 'package:jumia/screens/settings_screen.dart';
+import 'package:jumia/services/live_session_manager.dart';
+import 'package:jumia/services/user_settings.dart';
+import 'package:jumia/widgets/mic_key.dart';
+import 'package:jumia/widgets/status_line.dart';
+import 'package:jumia/widgets/transcript_entry.dart';
+import 'package:jumia/widgets/voice_orb.dart';
+
+import 'fakes/fake_live_audio_service.dart';
+import 'fakes/in_memory_secure_store.dart';
+
+Widget _wrap(Widget child) => MaterialApp(theme: AppTheme.light(), home: child);
+
+Widget _wrapMode(Widget child, ThemeMode mode) => MaterialApp(
+  theme: AppTheme.light(),
+  darkTheme: AppTheme.dark(),
+  themeMode: mode,
+  home: child,
+);
+
+void _usePhoneViewport(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+void main() {
+  group('StatusLine', () {
+    for (final state in LiveSessionUiState.values) {
+      testWidgets('renders state $state', (tester) async {
+        await tester.pumpWidget(
+          _wrap(
+            Scaffold(
+              body: Center(child: StatusLine(state: state)),
+            ),
+          ),
+        );
+        expect(find.byType(StatusLine), findsOneWidget);
+      });
+    }
+  });
+
+  group('VoiceOrb', () {
+    for (final state in LiveSessionUiState.values) {
+      testWidgets('paints without exception in $state', (tester) async {
+        await tester.pumpWidget(
+          _wrap(
+            Scaffold(
+              backgroundColor: state == LiveSessionUiState.error
+                  ? const Color(0xFF0B0A09)
+                  : null,
+              body: Center(child: VoiceOrb(state: state, size: 180)),
+            ),
+          ),
+        );
+        // One or two frames so the ticker samples the painter.
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
+  group('TranscriptEntry', () {
+    testWidgets('user and model render distinct labels', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          Column(
+            children: [
+              TranscriptEntry(
+                item: LiveTranscriptItem(
+                  role: 'user',
+                  text: 'Bonjour Gemini',
+                  timestamp: DateTime.now(),
+                ),
+              ),
+              TranscriptEntry(
+                item: LiveTranscriptItem(
+                  role: 'model',
+                  text: 'Bonjour ! Comment puis-je aider ?',
+                  timestamp: DateTime.now(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      // Halo spec: labels stay uppercase, Gemini in accent.
+      expect(find.text('VOUS'), findsOneWidget);
+      expect(find.text('GEMINI'), findsOneWidget);
+      expect(find.text('Bonjour Gemini'), findsOneWidget);
+      expect(find.text('Bonjour ! Comment puis-je aider ?'), findsOneWidget);
+    });
+  });
+
+  group('ApiKeySetupScreen', () {
+    testWidgets('shows an error when saving an empty key', (tester) async {
+      final settings = UserSettings(secureStore: InMemorySecureStore());
+      await tester.pumpWidget(_wrap(ApiKeySetupScreen(settings: settings)));
+      // Let staggered-entrance timers fire so none is left pending.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.ensureVisible(find.text('Commencer'));
+      await tester.pump();
+      await tester.tap(find.text('Commencer'));
+      await tester.pump();
+      expect(find.text('Saisissez votre clé API Gemini.'), findsOneWidget);
+      expect(settings.hasApiKey, isFalse);
+    });
+
+    testWidgets('hides the key input with the visibility toggle', (
+      tester,
+    ) async {
+      final settings = UserSettings(secureStore: InMemorySecureStore());
+      await tester.pumpWidget(_wrap(ApiKeySetupScreen(settings: settings)));
+
+      // Let staggered-entrance timers fire so none is left pending.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.ensureVisible(find.byType(TextField).first);
+      await tester.pump();
+      await tester.enterText(
+        find.byType(TextField).first,
+        'AIzaFakeKeyForWidgetTest',
+      );
+      final editable = tester.widget<EditableText>(
+        find.byType(EditableText).first,
+      );
+      expect(editable.obscureText, isTrue);
+
+      // Obscured initially: the affordance shown is "visibility_off".
+      await tester.tap(find.byIcon(Icons.visibility_off_outlined));
+      await tester.pump();
+      final editableAfter = tester.widget<EditableText>(
+        find.byType(EditableText).first,
+      );
+      expect(editableAfter.obscureText, isFalse);
+    });
+  });
+
+  group('Halo layout on narrow phones (no overflow)', () {
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      testWidgets('HomeScreen renders at 320x640 in $mode', (tester) async {
+        _usePhoneViewport(tester, const Size(320, 640));
+        final settings = UserSettings(secureStore: InMemorySecureStore());
+        await settings.setApiKey('AIzaFakeKeyForWidgetTest');
+        final audio = FakeLiveAudioService();
+        final manager = LiveSessionManager(settings: settings, audio: audio);
+        addTearDown(() async {
+          manager.dispose();
+          await audio.dispose();
+        });
+
+        await tester.pumpWidget(
+          _wrapMode(HomeScreen(manager: manager, settings: settings), mode),
+        );
+        // Laisse les animations récurrentes (pulse, respiration de l'orbe)
+        // s'établir : pas de pumpAndSettle ici.
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.takeException(), isNull);
+        expect(find.byType(StatusLine), findsOneWidget);
+        expect(find.byType(MicKey), findsOneWidget);
+        expect(find.text('Touchez pour parler'), findsOneWidget);
+
+        // Au repos, aucun composeur : la saisie n'apparaît qu'en session.
+        expect(find.byType(TextField), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+
+      testWidgets('SettingsScreen renders at 320x640 in $mode', (tester) async {
+        _usePhoneViewport(tester, const Size(320, 640));
+        final settings = UserSettings(secureStore: InMemorySecureStore());
+        await settings.setApiKey('AIzaFakeKeyForWidgetTest');
+        addTearDown(settings.dispose);
+
+        await tester.pumpWidget(
+          _wrapMode(SettingsScreen(settings: settings), mode),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(tester.takeException(), isNull);
+        expect(find.text('Paramètres'), findsOneWidget);
+
+        // Défile jusqu'au sélecteur de thème et à la section À propos.
+        await tester.drag(find.byType(ListView), const Offset(0, -1800));
+        await tester.pump();
+        await tester.drag(find.byType(ListView), const Offset(0, -1800));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Sombre'), findsOneWidget);
+        expect(find.textContaining('gemini-4-live'), findsOneWidget);
+      });
+
+      testWidgets('ApiKeySetupScreen renders at 320x640 in $mode', (
+        tester,
+      ) async {
+        _usePhoneViewport(tester, const Size(320, 640));
+        final settings = UserSettings(secureStore: InMemorySecureStore());
+        addTearDown(settings.dispose);
+
+        await tester.pumpWidget(
+          _wrapMode(ApiKeySetupScreen(settings: settings), mode),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.takeException(), isNull);
+        expect(find.text('Commencer'), findsOneWidget);
+        expect(find.text('gemini-4-live'), findsOneWidget);
+      });
+    }
+  });
+
+  group('AppTheme', () {
+    test('provides light and dark themes with Material 3', () {
+      expect(AppTheme.light().useMaterial3, isTrue);
+      expect(AppTheme.dark().useMaterial3, isTrue);
+      expect(AppTheme.light().colorScheme.brightness, Brightness.light);
+      expect(AppTheme.dark().colorScheme.brightness, Brightness.dark);
+    });
+  });
+}

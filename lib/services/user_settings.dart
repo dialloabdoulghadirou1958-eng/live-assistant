@@ -1,0 +1,196 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart' show ThemeMode;
+
+import 'secure_store.dart';
+
+/// Non-sensitive user preferences (voice, language, theme, system
+/// instruction). Kept separate from the API key, which lives in
+/// [SecureStore] and never leaves this layer.
+class UserSettings extends ChangeNotifier {
+  UserSettings({required SecureStore secureStore, this.onApiKeyChanged})
+    : secureStore_ = secureStore;
+
+  static const _apiKeyKey = 'gemini_api_key';
+  static const _voiceKey = 'gemini_voice';
+  static const _languageKey = 'gemini_language';
+  static const _themeModeKey = 'app_theme_mode';
+  static const _systemInstructionKey = 'gemini_system_instruction';
+  static const _modelKey = 'gemini_live_model';
+
+  /// Default live model, per Google's Live API documentation.
+  static const String defaultModel = 'gemini-4-live';
+
+  /// Default system instruction required by the product spec.
+  static const String defaultSystemInstruction =
+      'Tu es mon assistant personnel. Tu communiques naturellement en '
+      'français. Tu es intelligent, clair, précis et pédagogique. Tu adaptes '
+      'tes réponses à la situation. Tu écoutes attentivement et me laisses '
+      "t'interrompre. Tu ne prétends jamais avoir réalisé une action que tu "
+      "n'as pas effectuée. Lorsque tu ignores une information, tu le dis "
+      'honnêtement.';
+
+  static const knownVoices = <String, String>{
+    'Puck': 'Vif et enjoué',
+    'Charon': 'Grave et informatif',
+    'Kore': 'Chaleureux et apaisant',
+    'Fenrir': 'Autoritaire et clair',
+    'Aoede': 'Mélodieux et doux',
+    'Leda': 'Jeune et lumineux',
+    'Orus': 'Posé et assuré',
+    'Zephyr': 'Net et amical',
+  };
+
+  /// Selectable Live models. [defaultModel] is the primary model; the two
+  /// others are optional secondary models the user can switch to in the
+  /// settings screen.
+  static const knownModels = <String, String>{
+    defaultModel: 'Modèle principal · conversation temps réel',
+    'gemini-live-1': 'Modèle secondaire · réactivité maximale',
+    'gemini-live-3.8-thinking': 'Modèle secondaire · raisonnement approfondi',
+  };
+
+  final SecureStore secureStore_;
+
+  /// Optional callback invoked after the key changes (used to rebuild the
+  /// Gemini client eagerly).
+  final void Function(String? apiKey)? onApiKeyChanged;
+
+  String? _apiKey;
+  bool _loaded = false;
+  bool _testingKey = false;
+  bool? _lastKeyTestSucceeded;
+  String _voice = 'Puck';
+  String _language = 'fr-FR';
+  String _model = defaultModel;
+  ThemeMode _themeMode = ThemeMode.system;
+  String _systemInstruction = defaultSystemInstruction;
+
+  String? get apiKey => _apiKey;
+  bool get hasApiKey => _apiKey != null && _apiKey!.trim().isNotEmpty;
+  bool get loaded => _loaded;
+  bool get testingKey => _testingKey;
+  bool? get lastKeyTestSucceeded => _lastKeyTestSucceeded;
+  String get voice => _voice;
+  String get language => _language;
+  String get model => _model;
+  ThemeMode get themeMode => _themeMode;
+  String get systemInstruction => _systemInstruction;
+
+  static const languages = <String, String>{
+    'fr-FR': 'Français (France)',
+    'fr-CA': 'Français (Canada)',
+    'en-US': 'English (US)',
+    'en-GB': 'English (UK)',
+    'es-ES': 'Español',
+    'de-DE': 'Deutsch',
+    'it-IT': 'Italiano',
+  };
+
+  Future<void> load() async {
+    _apiKey = await secureStore_.read(_apiKeyKey);
+    _voice = (await secureStore_.read(_voiceKey)) ?? _voice;
+    _language = (await secureStore_.read(_languageKey)) ?? _language;
+    final model = await secureStore_.read(_modelKey);
+    _model = (model != null && knownModels.containsKey(model))
+        ? model
+        : defaultModel;
+    final theme = await secureStore_.read(_themeModeKey);
+    _themeMode = ThemeMode.values.firstWhere(
+      (m) => m.name == theme,
+      orElse: () => ThemeMode.system,
+    );
+    _systemInstruction =
+        (await secureStore_.read(_systemInstructionKey)) ??
+        defaultSystemInstruction;
+    _loaded = true;
+    notifyListeners();
+  }
+
+  Future<void> setApiKey(String? key) async {
+    key = key?.trim();
+    if (key == null || key.isEmpty) {
+      await secureStore_.delete(_apiKeyKey);
+      _apiKey = null;
+    } else {
+      await secureStore_.write(_apiKeyKey, key);
+      _apiKey = key;
+    }
+    _lastKeyTestSucceeded = null;
+    notifyListeners();
+    onApiKeyChanged?.call(_apiKey);
+  }
+
+  Future<bool> testApiKey(String key) async {
+    _testingKey = true;
+    _lastKeyTestSucceeded = null;
+    notifyListeners();
+    try {
+      final ok = await GeminiKeyValidator.validate(key.trim());
+      _lastKeyTestSucceeded = ok;
+      return ok;
+    } finally {
+      _testingKey = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> setVoice(String voice) async {
+    _voice = voice;
+    await secureStore_.write(_voiceKey, voice);
+    notifyListeners();
+  }
+
+  Future<void> setLanguage(String language) async {
+    _language = language;
+    await secureStore_.write(_languageKey, language);
+    notifyListeners();
+  }
+
+  /// Persists the live model. Unknown ids fall back to [defaultModel] so a
+  /// stale stored value can never break the next connection.
+  Future<void> setModel(String value) async {
+    final next = knownModels.containsKey(value) ? value : defaultModel;
+    if (next == _model) return;
+    _model = next;
+    await secureStore_.write(_modelKey, next);
+    notifyListeners();
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    _themeMode = mode;
+    await secureStore_.write(_themeModeKey, mode.name);
+    notifyListeners();
+  }
+
+  Future<void> setSystemInstruction(String value) async {
+    _systemInstruction = value.trim().isEmpty
+        ? defaultSystemInstruction
+        : value.trim();
+    await secureStore_.write(_systemInstructionKey, _systemInstruction);
+    notifyListeners();
+  }
+}
+
+/// Validates a Gemini API key with a REAL request against the official
+/// Generative Language API (list models). No fake checks: a key is valid
+/// only if Google answers 200.
+class GeminiKeyValidator {
+  static const _endpoint =
+      'https://generativelanguage.googleapis.com/v1beta/models';
+
+  static Future<bool> validate(String apiKey) async {
+    try {
+      // Header transport (not ?key=... in the URL) so the key never
+      // lands in request logs or exception messages.
+      final response = await http
+          .get(Uri.parse(_endpoint), headers: {'x-goog-api-key': apiKey})
+          .timeout(const Duration(seconds: 15));
+      return response.statusCode == 200;
+    } on Exception {
+      return false;
+    }
+  }
+}

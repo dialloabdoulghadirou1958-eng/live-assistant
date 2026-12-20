@@ -1,0 +1,59 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+
+/// Audio pipeline contract used by [LiveSessionManager].
+///
+/// Pure Dart on purpose: production implements this with the `record`
+/// microphone and the SoLoud playback engine (`audio_service.dart`), while
+/// tests substitute a fake and never touch native plugins (whose build
+/// hooks would otherwise break `flutter test` on machines without a
+/// desktop C++ toolchain).
+///
+/// Formats:
+/// - Input : 16-bit PCM, 16 000 Hz, mono (microphone).
+/// - Output: 16-bit PCM, 24 000 Hz, mono (Gemini Live response audio).
+abstract class LiveAudioService {
+  /// Real input level (0..1) computed from actual mic PCM (RMS).
+  ValueListenable<double> get micAmplitude;
+
+  /// Real output level (0..1) computed from actual received PCM (RMS).
+  ValueListenable<double> get outputAmplitude;
+
+  bool get isRecording;
+
+  /// Checks/requests mic permission. Returns true when granted.
+  Future<bool> ensureMicPermission();
+
+  /// Starts streaming mic PCM into [onChunk]. Returns null on success,
+  /// or a user-facing error message on failure.
+  Future<String?> startMic(void Function(Uint8List chunk) onChunk);
+
+  Future<void> stopMic();
+
+  /// Feeds a received PCM chunk into the continuous playback stream.
+  Future<void> playPcmChunk(Uint8List pcm);
+
+  /// Barge-in: immediately drops all queued model audio.
+  Future<void> flushPlayback();
+
+  Future<void> stopPlayback();
+
+  Future<void> dispose();
+}
+
+/// RMS amplitude of a 16-bit little-endian PCM buffer, normalized to
+/// 0..1 (silence → 0, full-scale → 1). An odd trailing byte is ignored.
+double pcmAmplitude(Uint8List pcm) {
+  if (pcm.length < 2) return 0;
+  final usableLength = pcm.length.isEven ? pcm.length : pcm.length - 1;
+  final data = ByteData.sublistView(pcm, 0, usableLength);
+  final sampleCount = usableLength ~/ 2;
+  var sumSquares = 0.0;
+  for (var i = 0; i < sampleCount; i++) {
+    final sample = data.getInt16(i * 2, Endian.little) / 32768.0;
+    sumSquares += sample * sample;
+  }
+  final rms = math.sqrt(sumSquares / sampleCount);
+  return (rms * 4).clamp(0.0, 1.0);
+}
