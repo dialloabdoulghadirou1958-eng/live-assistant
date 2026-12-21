@@ -21,7 +21,7 @@ class UserSettings extends ChangeNotifier {
   static const _modelKey = 'gemini_live_model';
 
   /// Default live model, per Google's Live API documentation.
-  static const String defaultModel = 'gemini-4-live';
+  static const String defaultModel = 'gemini-live-1';
 
   /// Default system instruction required by the product spec.
   static const String defaultSystemInstruction =
@@ -47,9 +47,8 @@ class UserSettings extends ChangeNotifier {
   /// others are optional secondary models the user can switch to in the
   /// settings screen.
   static const knownModels = <String, String>{
-    defaultModel: 'Modèle principal · conversation temps réel',
-    'gemini-live-1': 'Modèle secondaire · réactivité maximale',
-    'gemini-live-3.8-thinking': 'Modèle secondaire · raisonnement approfondi',
+    defaultModel: 'Recommandé · dialogue temps réel multilingue',
+    'gemini-4-live': 'Compatibilité · modèle Live de génération précédente',
   };
 
   final SecureStore secureStore_;
