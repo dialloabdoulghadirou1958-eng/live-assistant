@@ -25,24 +25,24 @@ void main() {
         callbacks: const LiveCallbacks(),
       );
 
-      expect(params.model, 'gemini-4-live');
+      expect(params.model, 'gemini-live-1');
       expect(params.model, UserSettings.defaultModel);
       expect(params.config?.responseModalities, contains(Modality.AUDIO));
     });
 
-    test('connects with the secondary model selected in settings', () async {
-      await settings.setModel('gemini-live-3.8-thinking');
-      expect(settings.model, 'gemini-live-3.8-thinking');
+    test('supports the legacy Gemini 4 Live model as a fallback', () async {
+      await settings.setModel('gemini-4-live');
+      expect(settings.model, 'gemini-4-live');
 
       final params = buildLiveConnectParameters(
         settings: settings,
         callbacks: const LiveCallbacks(),
       );
 
-      expect(params.model, 'gemini-live-3.8-thinking');
+      expect(params.model, 'gemini-4-live');
     });
 
-    test('connects with the second secondary model (gemini-live-1)', () async {
+    test('can explicitly select the recommended Gemini Live 1 model', () async {
       await settings.setModel('gemini-live-1');
       expect(settings.model, 'gemini-live-1');
 
