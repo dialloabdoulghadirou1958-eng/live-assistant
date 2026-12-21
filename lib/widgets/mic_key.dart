@@ -59,7 +59,8 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
   }
 
   void _syncPulse() {
-    if (_reduced) {
+    final shouldAnimate = !_reduced && (widget.isActive || widget.isConnecting);
+    if (!shouldAnimate) {
       _pulse
         ..stop()
         ..value = 0.18;
