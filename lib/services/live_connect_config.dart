@@ -2,10 +2,9 @@ import 'package:gemini_live/gemini_live.dart';
 
 import 'user_settings.dart';
 
-/// Default Gemini Live model used for voice conversations over the Live API
-/// (`BidiGenerateContent`). The user can switch to a secondary model
-/// (`gemini-live-1`, `gemini-live-3.8-thinking`) in the settings screen;
-/// [UserSettings.model] always carries the effective choice.
+/// Default production dialogue model for the Live API over
+/// `BidiGenerateContent`. The settings screen also keeps `gemini-4-live` as
+/// a compatibility option; [UserSettings.model] is the effective choice.
 const String geminiLiveModel = UserSettings.defaultModel;
 
 /// Builds the `BidiGenerateContent` setup for [UserSettings.model].
