@@ -1,7 +1,7 @@
 # Live Assistant
 
 Application personnelle Flutter de conversation vocale temps réel avec
-**Google Gemini Live** (`gemini-4-live`), directement depuis l'appareil :
+**Google Gemini Live** (`gemini-live-1`), directement depuis l'appareil :
 **aucun backend personnel** (ni serveur, ni Firebase, ni Supabase, ni proxy).
 Le téléphone parle au WebSocket officiel Google `BidiGenerateContent`.
 
@@ -18,7 +18,8 @@ Le téléphone parle au WebSocket officiel Google `BidiGenerateContent`.
 3. Le bouton micro ouvre la session Live : le micro envoie du PCM 16 bits /
    16 kHz / mono (`record`, annulation d'écho et suppression de bruit
    demandées), Gemini répond en PCM 24 kHz / mono lu via un buffer continu
-   SoLoud (`flutter_soloud`).
+   SoLoud (`flutter_soloud`), préchauffé pendant l'ouverture du WebSocket
+   avec un seuil de buffering court (180 ms) et une limite de 3 secondes.
 4. **Interruption (barge-in)** : quand Gemini détecte que vous parlez
    par-dessus sa réponse, l'événement `interrupted` vide immédiatement la
    file de lecture (une seule fois par interruption) et les fragments audio
@@ -31,8 +32,9 @@ Le téléphone parle au WebSocket officiel Google `BidiGenerateContent`.
 ## Interface « Éclat »
 
 La direction visuelle est une horlogerie céleste : nuit cosmique en sombre,
-porcelaine lilas en clair, rubans auroraux animés, poussière d'étoiles et
-verre lumineux à bordure prismatique.
+porcelaine lilas en clair et dégradés auroraux statiques. Le fond ne lance
+aucune animation permanente afin de préserver le budget de rendu pendant
+les conversations vocales.
 
 - **Palette** : fond `#F4F2FC`, encre `#16132E`, prisme cyan → périanthère →
   rose en clair ; fond `#060816`, encre `#F5F3FF`, même prisme réchauffé en
@@ -45,9 +47,10 @@ verre lumineux à bordure prismatique.
   RMS réelles du micro et de la sortie ; pastille d'état en mini-spectre ;
   transcript en bulles holographiques (vous) et verre prismatique (Gemini) ;
   touche micro en astrolabe lumineux et composeur en verre dépoli.
-- **Mouvement** : courbes `enter` / `emphasized` / `celestial`, entrées
-  échelonnées de 65 ms, transitions de page fondu + glissement + zoom ;
-  toutes les animations respectent `MediaQuery.disableAnimationsOf`.
+- **Performance** : fond statique sans ticker ; orbe immobile au repos,
+  animé uniquement pendant une session et plafonné à environ 30 images/s ;
+  32 graduations et 32 barres au lieu de 52/56 ; aucune animation de fond
+  permanente pendant la lecture audio.
 
 ## Paramètres
 
@@ -56,9 +59,9 @@ verre lumineux à bordure prismatique.
 - Voix : 8 voix prédéfinies supportées par le modèle (Puck, Charon, Kore,
   Fenrir, Aoede, Leda, Orus, Zephyr).
 - Langue : conditionnement vocal (`speech_config.language_code`, supporté par
-  `gemini-4-live`) et indice de transcription — français par défaut.
-- Modèle : `gemini-4-live` (fixe, conformément à la documentation officielle
-  et au package `gemini_live`).
+  `gemini-live-1`) et indice de transcription — français par défaut.
+- Modèle : `gemini-live-1` par défaut ; `gemini-4-live` reste disponible
+  comme option de compatibilité.
 - Instruction système personnalisable (français par défaut).
 - Thème clair / sombre / système.
 
