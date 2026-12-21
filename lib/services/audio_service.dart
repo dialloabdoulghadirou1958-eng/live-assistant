@@ -63,6 +63,9 @@ class AudioService implements LiveAudioService {
           encoder: AudioEncoder.pcm16bits,
           sampleRate: 16000,
           numChannels: 1,
+          // 1,280 bytes = 40 ms at 16 kHz / mono / 16-bit PCM.
+          // Native recorders may clamp this to their platform minimum.
+          streamBufferSize: 1280,
           echoCancel: true,
           noiseSuppress: true,
         ),
@@ -103,11 +106,31 @@ class AudioService implements LiveAudioService {
   // Playback (Gemini audio: PCM 16-bit, 24 kHz, mono)
   // ---------------------------------------------------------------------
 
-  Future<void> _ensurePlaybackInitialized() {
-    if (_soloudInitialized) return Future<void>.value();
-    return _soloudInit ??= SoLoud.instance.init().then((_) {
-      _soloudInitialized = true;
-    });
+  Future<void> _ensurePlaybackInitialized() async {
+    if (_soloudInitialized) return;
+    try {
+      await (_soloudInit ??= SoLoud.instance.init().then((_) {
+        _soloudInitialized = true;
+      }));
+    } catch (_) {
+      // Allow a later session to retry engine initialization.
+      _soloudInit = null;
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> preparePlayback() async {
+    await _ensurePlaybackInitialized();
+    _playbackSource ??= SoLoud.instance.setBufferStream(
+      maxBufferSizeDuration: const Duration(seconds: 3),
+      sampleRate: 24000,
+      channels: Channels.mono,
+      format: BufferType.s16le,
+      bufferingType: BufferingType.released,
+      // 180 ms balances fast first playback with modest network-jitter tolerance.
+      bufferingTimeNeeds: 0.18,
+    );
   }
 
   @override
@@ -116,14 +139,8 @@ class AudioService implements LiveAudioService {
     final epoch = _playbackEpoch;
     final task = _playChain.then((_) async {
       if (epoch != _playbackEpoch) return; // flushed/stopped meanwhile
-      await _ensurePlaybackInitialized();
+      await preparePlayback();
       if (epoch != _playbackEpoch) return;
-      _playbackSource ??= SoLoud.instance.setBufferStream(
-        sampleRate: 24000,
-        channels: Channels.mono,
-        format: BufferType.s16le,
-        bufferingType: BufferingType.released,
-      );
       final source = _playbackSource!;
       SoLoud.instance.addAudioDataStream(source, pcm);
       // (Re)start playback when the stream was idle so the voice starts
