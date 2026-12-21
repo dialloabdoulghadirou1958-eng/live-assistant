@@ -44,6 +44,7 @@ class VoiceOrb extends StatefulWidget {
 class _OrbFrame extends ChangeNotifier {
   double time = 3.6;
   double _last = 0;
+  double _lastPaint = 0;
   double raw = 0;
   double level = 0;
   double speakingTarget = 0;
@@ -53,7 +54,16 @@ class _OrbFrame extends ChangeNotifier {
   double errorTarget = 0;
   double errorMix = 0;
 
+  void resetClock() {
+    _last = 0;
+    _lastPaint = 0;
+  }
+
   void advance(double seconds) {
+    // 30 fps is enough for an audio-reactive indicator; repainting at
+    // 60/120 Hz uses GPU time without adding meaningful feedback.
+    if (seconds - _lastPaint < 1 / 30) return;
+    _lastPaint = seconds;
     final rawDt = (seconds - _last).clamp(0.0, 0.05);
     _last = seconds;
     final dt = rawDt == 0 ? 0.016 : rawDt;
@@ -110,6 +120,7 @@ class _VoiceOrbState extends State<VoiceOrb>
         oldWidget.micAmplitude != widget.micAmplitude ||
         oldWidget.outputAmplitude != widget.outputAmplitude) {
       _syncTargets();
+      if (oldWidget.state != widget.state) _syncTicker();
     }
   }
 
@@ -154,12 +165,18 @@ class _VoiceOrbState extends State<VoiceOrb>
 
   void _syncTicker() {
     final reduced = MediaQuery.disableAnimationsOf(context);
+    final active = widget.state == LiveSessionUiState.connecting ||
+        widget.state == LiveSessionUiState.listening ||
+        widget.state == LiveSessionUiState.modelSpeaking;
     final changed = reduced != _reduced;
     _reduced = reduced;
-    if (reduced) {
+
+    // Keep the idle/error orb still; animate only during an active session.
+    if (reduced || !active) {
       if (_ticker.isActive) _ticker.stop();
       _frame.snap();
     } else if (!_ticker.isActive) {
+      _frame.resetClock();
       _ticker.start();
     }
     if (changed && mounted) setState(() {});
@@ -323,7 +340,7 @@ class _EclatOrbPainter extends CustomPainter {
     // ---------------------------------------------------------------------
     // 3. Couronne de graduation (astrolabe)
     // ---------------------------------------------------------------------
-    const tickCount = 52;
+    const tickCount = 32;
     final tickRadius = r * 0.855;
     final tickRotation = t * 0.028;
     final tickBase = dark ? Colors.white : colors.ink;
@@ -350,7 +367,7 @@ class _EclatOrbPainter extends CustomPainter {
     // ---------------------------------------------------------------------
     // 4. Couronne spectrale (barres radiales réactives)
     // ---------------------------------------------------------------------
-    const barCount = 56;
+    const barCount = 32;
     final barBase = r * 0.70;
     final maxBar = r * 0.112;
     final barWidth = math.max(1.45, 2.15 * unit);
