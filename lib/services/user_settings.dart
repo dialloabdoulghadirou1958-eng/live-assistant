@@ -21,7 +21,7 @@ class UserSettings extends ChangeNotifier {
   static const _modelKey = 'gemini_live_model';
 
   /// Default live model, per Google's Live API documentation.
-  static const String defaultModel = 'gemini-live-1';
+  static const String defaultModel = 'gemini-3.8-live';
 
   /// Default system instruction required by the product spec.
   static const String defaultSystemInstruction =
@@ -43,9 +43,8 @@ class UserSettings extends ChangeNotifier {
     'Zephyr': 'Net et amical',
   };
 
-  /// Selectable Live models. [defaultModel] is the primary model; the two
-  /// others are optional secondary models the user can switch to in the
-  /// settings screen.
+  /// Selectable models for the current BidiGenerateContent transport.
+  /// The legacy Gemini 4 model remains available for compatibility.
   static const knownModels = <String, String>{
     defaultModel: 'Recommandé · dialogue temps réel multilingue',
     'gemini-4-live': 'Compatibilité · modèle Live de génération précédente',
