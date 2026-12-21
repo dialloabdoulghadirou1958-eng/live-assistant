@@ -37,6 +37,7 @@ class LiveSessionManager extends ChangeNotifier {
   GeminiLiveSessionController? _controller;
   String? _clientApiKey;
   int _keyGeneration = 0;
+  int _sessionGeneration = 0;
 
   LiveSessionUiState _uiState = LiveSessionUiState.disconnected;
   String? _errorMessage;
@@ -86,6 +87,7 @@ class LiveSessionManager extends ChangeNotifier {
   /// handshake so the permission dialog is not racing the connection.
   Future<String?> start() async {
     if (isConnected || isConnecting) return null;
+    final generation = ++_sessionGeneration;
     final apiKey = _normalizedKey(settings_.apiKey);
     if (apiKey == null) {
       const msg = 'Aucune clé API configurée. Ouvrez les paramètres.';
@@ -103,6 +105,7 @@ class LiveSessionManager extends ChangeNotifier {
     _setUiState(LiveSessionUiState.connecting);
 
     final micGranted = await audio_.ensureMicPermission();
+    if (generation != _sessionGeneration) return null;
     if (!micGranted) {
       const msg = 'Permission micro refusée. Activez-la dans les réglages.';
       _setError(msg);
@@ -110,56 +113,81 @@ class LiveSessionManager extends ChangeNotifier {
       return msg;
     }
 
-    // Each manual start is a fresh conversation; the controller's own
-    // auto-reconnect (same controller) keeps its history untouched.
+    // A manual start begins a fresh conversation. The output engine is
+    // initialized in parallel with the websocket handshake so the first
+    // generated audio chunk does not pay the native audio startup cost.
     controller.clearHistory();
-
     try {
-      await controller.connect(
-        buildLiveConnectParameters(
-          settings: settings_,
-          callbacks: LiveCallbacks(
-            onOpen: () {
-              if (_uiState == LiveSessionUiState.connecting) {
-                _setUiState(LiveSessionUiState.listening);
-              }
-            },
-            onError: (e, st) {
-              // Never interpolate raw errors: socket errors can embed
-              // the request URL, which carries the API key.
-              debugPrint('Live error (${e.runtimeType})');
-              _setUiState(LiveSessionUiState.error);
-              _setError(
-                'Erreur de session. Vérifiez la clé API et le réseau, '
-                'puis relancez la conversation.',
-              );
-            },
-            onClose: (code, reason) {
-              debugPrint('Live closed: code=$code');
-              // The controller auto-reconnects abnormal closes; only
-              // surface an error when it reports itself disconnected.
-              if (controller.state == LiveSessionState.disconnected &&
-                  !controller.isConnected) {
-                _setError(
-                  'Session fermée (code $code). '
-                  'Relancez la conversation.',
-                );
+      await Future.wait<void>([
+        controller.connect(
+          buildLiveConnectParameters(
+            settings: settings_,
+            callbacks: LiveCallbacks(
+              onOpen: () {
+                if (generation == _sessionGeneration &&
+                    _uiState == LiveSessionUiState.connecting) {
+                  _setUiState(LiveSessionUiState.listening);
+                }
+              },
+              onError: (e, st) {
+                if (generation != _sessionGeneration) return;
+                // Never interpolate raw errors: socket errors can embed
+                // the request URL, which carries the API key.
+                debugPrint('Live error (${e.runtimeType})');
                 _setUiState(LiveSessionUiState.error);
-              }
-            },
+                _setError(
+                  'Erreur de session. Vérifiez la clé API et le réseau, '
+                  'puis relancez la conversation.',
+                );
+              },
+              onClose: (code, reason) {
+                if (generation != _sessionGeneration) return;
+                debugPrint('Live closed: code=$code');
+                // The controller auto-reconnects abnormal closes; only
+                // surface an error when it reports itself disconnected.
+                if (controller.state == LiveSessionState.disconnected &&
+                    !controller.isConnected) {
+                  _setError(
+                    'Session fermée (code $code). '
+                    'Relancez la conversation.',
+                  );
+                  _setUiState(LiveSessionUiState.error);
+                }
+              },
+            ),
           ),
         ),
-      );
+        audio_.preparePlayback(),
+      ]);
     } catch (e) {
-      debugPrint('Connect failed (${e.runtimeType})');
-      const netMsg = 'Connexion impossible. Vérifiez la clé API et le réseau.';
+      if (generation != _sessionGeneration) return null;
+      try {
+        await controller.disconnect();
+      } catch (_) {}
+      debugPrint('Connect/audio preparation failed (${e.runtimeType})');
+      const netMsg =
+          'Connexion ou initialisation audio impossible. Vérifiez le réseau et réessayez.';
       _setError(netMsg);
       _setUiState(LiveSessionUiState.error);
       return netMsg;
     }
 
-    // Outgoing: mic PCM (16 kHz, mono) -> controller -> Gemini.
+    if (generation != _sessionGeneration) {
+      try {
+        await controller.disconnect();
+      } catch (_) {}
+      return null;
+    }
+
+    // Outgoing: short PCM frames (16 kHz, mono) -> controller -> Gemini.
     final micError = await audio_.startMic(controller.sendRealtimeAudio);
+    if (generation != _sessionGeneration) {
+      await audio_.stopMic();
+      try {
+        await controller.disconnect();
+      } catch (_) {}
+      return null;
+    }
     if (micError != null) {
       _setError(micError);
       _setUiState(LiveSessionUiState.error);
@@ -167,10 +195,12 @@ class LiveSessionManager extends ChangeNotifier {
       return micError;
     }
 
-    // Incoming: Gemini PCM (24 kHz mono) -> audio playback. Chunks that
-    // arrive while an interruption is flagged belong to the cancelled
-    // response and are dropped, never played.
+    // Incoming: Gemini PCM (24 kHz mono) -> continuous SoLoud playback.
     await _incomingAudioSub?.cancel();
+    if (generation != _sessionGeneration) {
+      await audio_.stopMic();
+      return null;
+    }
     _incomingAudioSub = controller.incomingAudioStream.listen(
       (pcm) {
         if (_controller?.isInterrupted ?? false) return;
@@ -187,6 +217,8 @@ class LiveSessionManager extends ChangeNotifier {
 
   /// Stops everything: mic, playback, then the WebSocket session.
   Future<void> stop() async {
+    // Cancel any permission, connection or microphone startup still awaiting.
+    _sessionGeneration++;
     await _incomingAudioSub?.cancel();
     _incomingAudioSub = null;
     await audio_.stopMic();
@@ -351,6 +383,7 @@ class LiveSessionManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _sessionGeneration++;
     settings_.removeListener(_onSettingsChanged);
     _incomingAudioSub?.cancel();
     _incomingAudioSub = null;
