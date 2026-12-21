@@ -64,7 +64,7 @@ void main() {
       expect(manager.uiState, LiveSessionUiState.disconnected);
       expect(manager.transcripts, isEmpty);
       expect(manager.isConnected, isFalse);
-      expect(LiveSessionManager.defaultModel, 'gemini-4-live');
+      expect(LiveSessionManager.defaultModel, 'gemini-live-1');
       expect(manager.model, UserSettings.defaultModel);
     });
 
