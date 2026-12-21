@@ -1,7 +1,7 @@
 # Live Assistant
 
 Application personnelle Flutter de conversation vocale temps réel avec
-**Google Gemini Live** (`gemini-live-1`), directement depuis l'appareil :
+**Google Gemini Live** (`gemini-3.8-live`), directement depuis l'appareil :
 **aucun backend personnel** (ni serveur, ni Firebase, ni Supabase, ni proxy).
 Le téléphone parle au WebSocket officiel Google `BidiGenerateContent`.
 
@@ -59,8 +59,8 @@ les conversations vocales.
 - Voix : 8 voix prédéfinies supportées par le modèle (Puck, Charon, Kore,
   Fenrir, Aoede, Leda, Orus, Zephyr).
 - Langue : conditionnement vocal (`speech_config.language_code`, supporté par
-  `gemini-live-1`) et indice de transcription — français par défaut.
-- Modèle : `gemini-live-1` par défaut ; `gemini-4-live` reste disponible
+  `gemini-3.8-live`) et indice de transcription — français par défaut.
+- Modèle : `gemini-3.8-live` par défaut ; `gemini-4-live` reste disponible
   comme option de compatibilité.
 - Instruction système personnalisable (français par défaut).
 - Thème clair / sombre / système.
