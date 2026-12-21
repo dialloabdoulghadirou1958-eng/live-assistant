@@ -78,13 +78,13 @@ void main() {
     test('model selection persists through the store', () async {
       await settings.load();
       expect(settings.model, UserSettings.defaultModel);
-      await settings.setModel('gemini-live-1');
-      expect(settings.model, 'gemini-live-1');
-      expect(await store.read('gemini_live_model'), 'gemini-live-1');
+      await settings.setModel('gemini-4-live');
+      expect(settings.model, 'gemini-4-live');
+      expect(await store.read('gemini_live_model'), 'gemini-4-live');
 
       final reloaded = UserSettings(secureStore: store);
       await reloaded.load();
-      expect(reloaded.model, 'gemini-live-1');
+      expect(reloaded.model, 'gemini-4-live');
     });
 
     test('model selection accepts every known secondary model', () async {
