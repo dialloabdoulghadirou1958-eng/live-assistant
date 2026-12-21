@@ -25,7 +25,7 @@ void main() {
         callbacks: const LiveCallbacks(),
       );
 
-      expect(params.model, 'gemini-live-1');
+      expect(params.model, 'gemini-3.8-live');
       expect(params.model, UserSettings.defaultModel);
       expect(params.config?.responseModalities, contains(Modality.AUDIO));
     });
@@ -43,15 +43,15 @@ void main() {
     });
 
     test('can explicitly select the recommended Gemini Live 1 model', () async {
-      await settings.setModel('gemini-live-1');
-      expect(settings.model, 'gemini-live-1');
+      await settings.setModel('gemini-3.8-live');
+      expect(settings.model, 'gemini-3.8-live');
 
       final params = buildLiveConnectParameters(
         settings: settings,
         callbacks: const LiveCallbacks(),
       );
 
-      expect(params.model, 'gemini-live-1');
+      expect(params.model, 'gemini-3.8-live');
     });
 
     test('unknown stored models fall back to the default', () async {
