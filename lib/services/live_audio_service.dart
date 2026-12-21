@@ -22,6 +22,10 @@ abstract class LiveAudioService {
 
   bool get isRecording;
 
+  /// Initializes the output engine before a Live response arrives.
+  /// Call concurrently with the network handshake to avoid first-audio delay.
+  Future<void> preparePlayback();
+
   /// Checks/requests mic permission. Returns true when granted.
   Future<bool> ensureMicPermission();
 
