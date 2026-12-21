@@ -28,6 +28,9 @@ class FakeLiveAudioService implements LiveAudioService {
   bool get isRecording => micStarted;
 
   @override
+  Future<void> preparePlayback() async {}
+
+  @override
   Future<bool> ensureMicPermission() async => permissionGranted;
 
   @override
