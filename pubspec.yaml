@@ -1,5 +1,5 @@
 name: jumia
-description: "Live Assistant — personal real-time voice conversation with Google Gemini Live (gemini-4-live), direct from the device, no personal backend."
+description: "Live Assistant — personal real-time voice conversation with Google Gemini Live (gemini-3.8-live), direct from the device, no personal backend."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -34,7 +34,7 @@ dependencies:
   # is deprecated in 3.50); see analyzer guidance.
   material_ui: ^1.1.0
   http: ^1.2.0
-  gemini_live: ^2026.12.2
+  gemini_live: ^2026.12.20
   record: ^7.2.0
   flutter_soloud: ^5.5.2
   flutter_secure_storage: ^11.2.0
