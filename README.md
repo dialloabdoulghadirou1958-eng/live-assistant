@@ -3,7 +3,8 @@
 Application personnelle Flutter de conversation vocale temps réel avec
 **Google Gemini Live** (`gemini-3.8-live`), directement depuis l'appareil :
 **aucun backend personnel** (ni serveur, ni Firebase, ni Supabase, ni proxy).
-Le téléphone parle au WebSocket officiel Google `BidiGenerateContent`.
+Le téléphone parle au WebSocket officiel Google `BidiGenerateContent` via le
+package `gemini_live` 2026.12.20.
 
 ## Fonctionnement
 
@@ -15,19 +16,24 @@ Le téléphone parle au WebSocket officiel Google `BidiGenerateContent`.
    (niveaux RMS réels du micro et de la réponse), les transcriptions
    (paroles de l'utilisateur et réponses de Gemini, transcriptions officielles
    de l'API) et la zone de saisie texte.
-3. Le bouton micro ouvre la session Live : le micro envoie du PCM 16 bits /
+3. Le bouton micro ouvre la session Live : le micro capture du PCM 16 bits /
    16 kHz / mono (`record`, annulation d'écho et suppression de bruit
-   demandées), Gemini répond en PCM 24 kHz / mono lu via un buffer continu
-   SoLoud (`flutter_soloud`), préchauffé pendant l'ouverture du WebSocket
-   avec un seuil de buffering court (180 ms) et une limite de 3 secondes.
+   demandées). `PcmFrameAssembler` normalise les tailles de callbacks natives
+   en trames strictes de 40 ms (1 280 octets) sans modifier les échantillons.
+   Gemini répond en PCM 24 kHz / mono lu via un buffer continu SoLoud
+   (`flutter_soloud`), préchauffé pendant l'ouverture du WebSocket avec un
+   seuil de buffering de 180 ms et une limite de 3 secondes.
 4. **Interruption (barge-in)** : quand Gemini détecte que vous parlez
    par-dessus sa réponse, l'événement `interrupted` vide immédiatement la
    file de lecture (une seule fois par interruption) et les fragments audio
    de la réponse annulée encore en transit sont ignorés.
-5. Si le WebSocket tombe, le contrôleur du package `gemini_live` reconnecte
-   automatiquement avec reprise de session lorsque le serveur fournit un
-   handle. Quand l'application passe en arrière-plan, la session et le micro
-   sont arrêtés proprement (Android suspend le micro dans ce cas).
+5. La reprise de session est activée en mode transparent. Le contrôleur du
+   package utilise une politique de reconnexion exponentielle : 6 tentatives,
+   départ à 500 ms, plafond à 8 s, avec traitement de `GoAway` et des fermetures
+   anormales. Les métriques de connexion (latence d'établissement, première
+   réponse audio et récupération) sont exposées par le gestionnaire pour
+   diagnostic. Quand l'application passe en arrière-plan, la session et le
+   micro sont arrêtés proprement (Android suspend le micro dans ce cas).
 
 ## Interface « Éclat »
 
@@ -50,7 +56,8 @@ les conversations vocales.
 - **Performance** : fond statique sans ticker ; orbe immobile au repos,
   animé uniquement pendant une session et plafonné à environ 30 images/s ;
   32 graduations et 32 barres au lieu de 52/56 ; aucune animation de fond
-  permanente pendant la lecture audio.
+  permanente pendant la lecture audio. Les trames micro sont régulières et
+  bit-exactes, sans rééchantillonnage ni quantification supplémentaire.
 
 ## Paramètres
 
@@ -64,6 +71,26 @@ les conversations vocales.
   comme option de compatibilité.
 - Instruction système personnalisable (français par défaut).
 - Thème clair / sombre / système.
+
+## Réseau et compression audio
+
+Google Live API (`BidiGenerateContent`) attend actuellement du PCM linéaire
+16 bits à 16 kHz mono en entrée et renvoie du PCM 16 bits à 24 kHz mono.
+Google a confirmé publiquement le 17 décembre 2026 qu'aucun codec d'entrée
+audio compressé n'est pris en charge pour ce flux Live.
+
+L'application n'encode donc pas en Opus/AAC (avec perte), FLAC ou ZIP avant
+l'envoi : ces formats ne sont pas des payloads audio décodables par l'API Live.
+Compresser puis décompresser sur le téléphone avant l'envoi ne réduirait pas
+le trafic réseau. Le cadrage PCM 40 ms préserve exactement les octets capturés
+et améliore la régularité, mais **ne réduit pas la quantité de données**.
+
+Une compression sans perte qui économise réellement de la bande passante
+nécessiterait un relais personnalisé entre le téléphone et Google : le client
+enverrait un format compressé privé au relais, lequel le décompresserait avant
+de transmettre du PCM à Google. Ce projet n'a pas ce relais et conserve
+volontairement son architecture sans backend. Aucun compromis de qualité ou
+fausse économie de données n'a donc été introduit.
 
 ## Sécurité de la clé
 
@@ -120,7 +147,8 @@ lib/
     user_settings.dart          préférences + validateur réel de clé API
     live_audio_service.dart     contrat audio pur Dart (testable) + RMS PCM
     audio_service.dart          impl. record (micro) + flutter_soloud (lecture continue)
-    live_connect_config.dart    setup BidiGenerateContent (voix en un seul champ, language_code)
+    live_connect_config.dart    setup BidiGenerateContent (reprise transparente, voix et langue)
+    pcm_frame_assembler.dart    cadrage PCM bit-exact en trames de 40 ms
     live_session_manager.dart   cycle de vie de session, barge-in, rebuild sur changement de clé
   screens/                      configuration initiale, accueil, paramètres
   widgets/                      brand_mark, voice_orb, mic_key, status_line,
@@ -132,6 +160,8 @@ test/                           états, erreur sans clé, cycle de clé, barge-i
 
 ## Limites connues
 
+- Le flux Live ne prend pas en charge l'audio compressé en entrée : le PCM
+  est envoyé sans perte de qualité mais à son débit brut.
 - Pas de vérification possible sans un appareil Android réel et une vraie clé
   API : le comportement micro/haut-parleur, l'annulation d'écho effective et
   l'acceptation du modèle par le serveur se valident sur l'appareil.
