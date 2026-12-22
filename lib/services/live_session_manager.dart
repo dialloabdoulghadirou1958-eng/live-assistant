@@ -12,9 +12,9 @@ import 'user_settings.dart';
 /// barge-in, errors and cleanup.
 ///
 /// Wraps the package's [GeminiLiveSessionController] (ChangeNotifier),
-/// which already manages connection state, transcripts (input AND output
-/// transcriptions), barge-in detection and auto-reconnect with session
-/// resumption. This manager adds the audio pipeline ([LiveAudioService])
+/// which manages connection state, transcripts, barge-in, session handles,
+/// reconnects and connection metrics. This manager adds the audio pipeline
+/// ([LiveAudioService])
 /// the package deliberately leaves out, and maps package state onto the
 /// app's UI state machine.
 class LiveSessionManager extends ChangeNotifier {
@@ -55,7 +55,11 @@ class LiveSessionManager extends ChangeNotifier {
   bool get isConnected =>
       _uiState == LiveSessionUiState.listening ||
       _uiState == LiveSessionUiState.modelSpeaking;
-  bool get isConnecting => _uiState == LiveSessionUiState.connecting;
+  bool get isConnecting =>
+      _uiState == LiveSessionUiState.connecting || isReconnecting;
+  bool get isReconnecting => _controller?.isReconnecting ?? false;
+  GeminiConnectionMetricsTracker? get connectionMetrics =>
+      _controller?.connectionMetrics;
   bool get isModelSpeaking => _controller?.isModelSpeaking ?? false;
 
   /// Live model used by the next connection (user-selectable).
@@ -131,6 +135,12 @@ class LiveSessionManager extends ChangeNotifier {
               },
               onError: (e, st) {
                 if (generation != _sessionGeneration) return;
+                // A recoverable socket failure is not a terminal session error.
+                if (controller.isReconnecting) {
+                  _setError(null);
+                  _setUiState(LiveSessionUiState.connecting);
+                  return;
+                }
                 // Never interpolate raw errors: socket errors can embed
                 // the request URL, which carries the API key.
                 debugPrint('Live error (${e.runtimeType})');
@@ -142,6 +152,11 @@ class LiveSessionManager extends ChangeNotifier {
               },
               onClose: (code, reason) {
                 if (generation != _sessionGeneration) return;
+                if (controller.isReconnecting) {
+                  _setError(null);
+                  _setUiState(LiveSessionUiState.connecting);
+                  return;
+                }
                 debugPrint('Live closed: code=$code');
                 // The controller auto-reconnects abnormal closes; only
                 // surface an error when it reports itself disconnected.
@@ -211,7 +226,11 @@ class LiveSessionManager extends ChangeNotifier {
       cancelOnError: false,
     );
 
-    _setUiState(LiveSessionUiState.listening);
+    _setUiState(
+      controller.isReconnecting
+          ? LiveSessionUiState.connecting
+          : LiveSessionUiState.listening,
+    );
     return null;
   }
 
@@ -280,11 +299,11 @@ class LiveSessionManager extends ChangeNotifier {
     // Model speaking drives the UI state while connected. Assign the
     // field directly here: the signature guard below performs the
     // single notifyListeners() for this event.
-    if (controller.isModelSpeaking &&
-        _uiState == LiveSessionUiState.listening) {
+    if (controller.isReconnecting) {
+      _uiState = LiveSessionUiState.connecting;
+    } else if (controller.isConnected && controller.isModelSpeaking) {
       _uiState = LiveSessionUiState.modelSpeaking;
-    } else if (!controller.isModelSpeaking &&
-        _uiState == LiveSessionUiState.modelSpeaking) {
+    } else if (controller.isConnected) {
       _uiState = LiveSessionUiState.listening;
     }
 
@@ -296,6 +315,8 @@ class LiveSessionManager extends ChangeNotifier {
       _uiState,
       controller.isModelSpeaking,
       controller.isThinking,
+      controller.isConnected,
+      controller.isReconnecting,
       transcripts.length,
       last?.role,
       last?.text,
@@ -319,7 +340,20 @@ class LiveSessionManager extends ChangeNotifier {
     _teardownClient();
     _client = GoogleGenAI(apiKey: apiKey);
     _clientApiKey = apiKey;
-    _controller = GeminiLiveSessionController(liveService: _client!.live);
+    _controller = GeminiLiveSessionController(
+      liveService: _client!.live,
+      connectionMetrics: GeminiConnectionMetricsTracker(),
+      reconnectPolicy: const GeminiLiveReconnectPolicy(
+        // More patient than the default for cellular networks that briefly
+        // lose packets or switch radio cells.
+        maxAttempts: 6,
+        initialDelay: Duration(milliseconds: 500),
+        maxDelay: Duration(seconds: 8),
+        backoffMultiplier: 2.0,
+        reconnectOnGoAway: true,
+        reconnectOnAbnormalClose: true,
+      ),
+    );
     // Attached exactly once per controller instance (here, not in
     // start()) so stop/start cycles never stack duplicate listeners.
     _controller!.addListener(_onControllerChanged);
