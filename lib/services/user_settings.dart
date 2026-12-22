@@ -20,8 +20,9 @@ class UserSettings extends ChangeNotifier {
   static const _systemInstructionKey = 'gemini_system_instruction';
   static const _modelKey = 'gemini_live_model';
 
-  /// Default live model, per Google's Live API documentation.
-  static const String defaultModel = 'gemini-3.8-live';
+  /// Google's current stable production model. Requires a paid-tier key.
+  /// Free-tier users can select gemini-4-live in Settings.
+  static const String defaultModel = 'gemini-live-1';
 
   /// Default system instruction required by the product spec.
   static const String defaultSystemInstruction =
@@ -32,7 +33,13 @@ class UserSettings extends ChangeNotifier {
       "n'as pas effectuée. Lorsque tu ignores une information, tu le dis "
       'honnêtement.';
 
-  static const knownVoices = <String, String>{
+  /// Voices confirmed by Google's current Gemini Live 1 Bidi examples.
+  static const liveOneVoices = <String, String>{
+    'Fola': 'Voix recommandée · multilingue',
+  };
+
+  /// Voice presets retained for the Free-tier Gemini 4 Live fallback.
+  static const geminiFourVoices = <String, String>{
     'Puck': 'Vif et enjoué',
     'Charon': 'Grave et informatif',
     'Kore': 'Chaleureux et apaisant',
@@ -43,11 +50,18 @@ class UserSettings extends ChangeNotifier {
     'Zephyr': 'Net et amical',
   };
 
-  /// Selectable models for the current BidiGenerateContent transport.
-  /// The legacy Gemini 4 model remains available for compatibility.
+  /// Presets exposed by the selected model, so the UI cannot offer a voice
+  /// that is not documented for that model.
+  Map<String, String> get availableVoices =>
+      _model == 'gemini-4-live' ? geminiFourVoices : liveOneVoices;
+
+  String get defaultVoice =>
+      _model == 'gemini-4-live' ? 'Puck' : 'Fola';
+
+  /// Models available on the app's existing BidiGenerateContent transport.
   static const knownModels = <String, String>{
-    defaultModel: 'Recommandé · dialogue temps réel multilingue',
-    'gemini-4-live': 'Compatibilité · modèle Live de génération précédente',
+    defaultModel: 'Stable · recommandé · clé API payante',
+    'gemini-4-live': 'Accès gratuit · compatibilité legacy',
   };
 
   final SecureStore secureStore_;
@@ -60,7 +74,7 @@ class UserSettings extends ChangeNotifier {
   bool _loaded = false;
   bool _testingKey = false;
   bool? _lastKeyTestSucceeded;
-  String _voice = 'Puck';
+  String _voice = 'Fola';
   String _language = 'fr-FR';
   String _model = defaultModel;
   ThemeMode _themeMode = ThemeMode.system;
@@ -89,12 +103,19 @@ class UserSettings extends ChangeNotifier {
 
   Future<void> load() async {
     _apiKey = await secureStore_.read(_apiKeyKey);
-    _voice = (await secureStore_.read(_voiceKey)) ?? _voice;
     _language = (await secureStore_.read(_languageKey)) ?? _language;
-    final model = await secureStore_.read(_modelKey);
-    _model = (model != null && knownModels.containsKey(model))
-        ? model
-        : defaultModel;
+    final storedModel = await secureStore_.read(_modelKey);
+    // Keep users of the retired 3.8 model on the Free-tier fallback rather
+    // than unexpectedly moving them to a paid model during upgrade.
+    _model = switch (storedModel) {
+      'gemini-3.8-live' => 'gemini-4-live',
+      final value when value != null && knownModels.containsKey(value) => value,
+      _ => defaultModel,
+    };
+    final storedVoice = await secureStore_.read(_voiceKey);
+    _voice = storedVoice != null && availableVoices.containsKey(storedVoice)
+        ? storedVoice
+        : defaultVoice;
     final theme = await secureStore_.read(_themeModeKey);
     _themeMode = ThemeMode.values.firstWhere(
       (m) => m.name == theme,
@@ -136,8 +157,10 @@ class UserSettings extends ChangeNotifier {
   }
 
   Future<void> setVoice(String voice) async {
-    _voice = voice;
-    await secureStore_.write(_voiceKey, voice);
+    final next = availableVoices.containsKey(voice) ? voice : defaultVoice;
+    if (next == _voice) return;
+    _voice = next;
+    await secureStore_.write(_voiceKey, next);
     notifyListeners();
   }
 
@@ -154,6 +177,10 @@ class UserSettings extends ChangeNotifier {
     if (next == _model) return;
     _model = next;
     await secureStore_.write(_modelKey, next);
+    if (!availableVoices.containsKey(_voice)) {
+      _voice = defaultVoice;
+      await secureStore_.write(_voiceKey, _voice);
+    }
     notifyListeners();
   }
 
