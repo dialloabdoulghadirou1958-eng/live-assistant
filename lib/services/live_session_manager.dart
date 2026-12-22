@@ -14,8 +14,8 @@ import 'user_settings.dart';
 /// Wraps the package's [GeminiLiveSessionController] (ChangeNotifier),
 /// which manages connection state, transcripts, barge-in, session handles,
 /// reconnects and connection metrics. This manager adds the audio pipeline
-/// ([LiveAudioService])
-/// the package deliberately leaves out, and maps package state onto the
+/// ([LiveAudioService]) that the package deliberately leaves out, and maps
+/// package state onto the
 /// app's UI state machine.
 class LiveSessionManager extends ChangeNotifier {
   LiveSessionManager({
@@ -130,6 +130,7 @@ class LiveSessionManager extends ChangeNotifier {
               onOpen: () {
                 if (generation == _sessionGeneration &&
                     _uiState == LiveSessionUiState.connecting) {
+                  _setError(null);
                   _setUiState(LiveSessionUiState.listening);
                 }
               },
@@ -320,6 +321,7 @@ class LiveSessionManager extends ChangeNotifier {
       transcripts.length,
       last?.role,
       last?.text,
+      _errorMessage,
     );
     if (signature != _lastSignature) {
       _lastSignature = signature;
