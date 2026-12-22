@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../app/atmosphere.dart';
 import '../app/motion.dart';
 import '../app/theme.dart';
+import '../models/transcript_entry.dart' show LiveSessionUiState;
+import '../services/live_session_manager.dart';
 import '../services/user_settings.dart';
 import '../widgets/brand_mark.dart';
 import '../widgets/gradient_button.dart';
@@ -13,9 +15,13 @@ import '../widgets/gradient_button.dart';
 /// Toute la logique de réglages reste inchangée (test réel de la clé, stockage
 /// sécurisé, suppression confirmée, instruction système, thème).
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.settings});
+  const SettingsScreen({super.key, required this.settings, this.manager});
 
   final UserSettings settings;
+
+  /// Gestionnaire de session optionnel pour afficher les métriques techniques
+  /// non sensibles (latences, reconnexions, reprise de session).
+  final LiveSessionManager? manager;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -85,6 +91,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 const SizedBox(height: 22),
                                 const _SectionLabel('Instruction système'),
                                 _buildInstructionCard(colors),
+                                if (widget.manager != null) ...[
+                                  const SizedBox(height: 22),
+                                  const _SectionLabel('Diagnostic de session'),
+                                  _buildDiagnosticsCard(
+                                    colors,
+                                    widget.manager!,
+                                  ),
+                                ],
                                 const SizedBox(height: 22),
                                 const _SectionLabel('À propos'),
                                 _buildAboutCard(colors),
@@ -536,6 +550,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  // ---------------------------------------------------------------------
+  // Diagnostic de session (métriques techniques non sensibles)
+  // ---------------------------------------------------------------------
+
+  Widget _buildDiagnosticsCard(AppColors colors, LiveSessionManager manager) {
+    return ListenableBuilder(
+      listenable: manager,
+      builder: (context, _) {
+        final metrics = manager.connectionMetrics;
+        final stateLabel = manager.isReconnecting
+            ? 'Reconnexion (${manager.reconnectAttempt}/${manager.maxReconnectAttempts})'
+            : switch (manager.uiState) {
+                LiveSessionUiState.disconnected => 'Prête (inactive)',
+                LiveSessionUiState.connecting => 'Connexion en cours',
+                LiveSessionUiState.listening => 'Connectée · écoute',
+                LiveSessionUiState.modelSpeaking => 'Connectée · réponse',
+                LiveSessionUiState.error => 'Erreur de session',
+              };
+        final setupMs = metrics?.lastSetupLatencyMs;
+        final ttfaMs = metrics?.lastTtfaMs;
+        final reconnects = metrics == null
+            ? '0 / 0'
+            : '${metrics.reconnectSuccesses} / ${metrics.reconnectAttempts}';
+        final stability = metrics == null
+            ? '—'
+            : '${metrics.stabilityScore.toStringAsFixed(0)} / 100';
+        final errors = metrics?.connectFailures ?? 0;
+
+        return AuroraPanel(
+          radius: 26,
+          padding: const EdgeInsets.all(16),
+          shadow: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _DiagnosticRow('Transport', LiveSessionManager.transportLabel),
+              const SoftDivider(),
+              _DiagnosticRow('État', stateLabel),
+              const SoftDivider(),
+              _DiagnosticRow(
+                'Reprise de session',
+                manager.isSessionResumable ? 'Handle disponible' : 'En attente',
+              ),
+              const SoftDivider(),
+              _DiagnosticRow(
+                'Temps de connexion',
+                setupMs == null ? '—' : '${setupMs.round()} ms',
+              ),
+              const SoftDivider(),
+              _DiagnosticRow(
+                'Premier audio (TTFA)',
+                ttfaMs == null ? '—' : '${ttfaMs.round()} ms',
+              ),
+              const SoftDivider(),
+              _DiagnosticRow('Reconnexions', reconnects),
+              const SoftDivider(),
+              _DiagnosticRow('Échecs connexion', '$errors'),
+              const SoftDivider(),
+              _DiagnosticRow('Score stabilité', stability),
+              const SizedBox(height: 10),
+              Text(
+                'Métriques locales uniquement : aucune clé API, URL ni '
+                'conversation n’est journalisée.',
+                style: AppText.caption.copyWith(
+                  color: colors.inkMuted,
+                  fontSize: 11,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -1322,6 +1412,48 @@ class _InfoChip extends StatelessWidget {
               color: colors.inkSoft,
               fontSize: 11,
               fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DiagnosticRow extends StatelessWidget {
+  const _DiagnosticRow(this.label, this.value);
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: AppText.bodySmall.copyWith(
+                color: colors.inkSoft,
+                fontSize: 12.5,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.bodySmall.copyWith(
+                color: colors.ink,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],

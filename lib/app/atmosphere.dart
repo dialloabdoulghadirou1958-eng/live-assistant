@@ -1,5 +1,6 @@
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
+import 'dart:typed_data' show Float32List;
+import 'dart:ui' show ImageFilter, PointMode;
 
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:material_ui/material_ui.dart';
@@ -105,6 +106,26 @@ class _AuroraBackdropPainter extends CustomPainter {
   final AppColors colors;
   final bool reducedMotion;
   final double intensity;
+
+  static Size? _cachedGrainSize;
+  static Float32List? _cachedGrainPoints;
+
+  static Float32List _grainPointsFor(Size size) {
+    if (_cachedGrainSize == size && _cachedGrainPoints != null) {
+      return _cachedGrainPoints!;
+    }
+    const count = 420;
+    final pts = Float32List(count * 2);
+    final w = size.width;
+    final h = size.height;
+    for (var i = 0; i < count; i++) {
+      pts[i * 2] = _frac(i * 0.7548776662466927) * w;
+      pts[i * 2 + 1] = _frac(i * 0.5698402909980532 + 0.3) * h;
+    }
+    _cachedGrainSize = size;
+    _cachedGrainPoints = pts;
+    return pts;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -221,6 +242,7 @@ class _AuroraBackdropPainter extends CustomPainter {
 
     // 4. Poussière d'étoiles et éclats à quatre branches.
     final starCount = (w * h / 26000).clamp(22, 54).toInt();
+    final starPaint = Paint();
     for (var i = 0; i < starCount; i++) {
       final fx = _frac(i * 0.6180339887498949 + 0.13);
       final fy = _frac(i * 0.7548776662466927 + 0.41);
@@ -243,25 +265,19 @@ class _AuroraBackdropPainter extends CustomPainter {
           starColor.withValues(alpha: bright * 1.25),
         );
       } else {
-        canvas.drawCircle(
-          Offset(x, y),
-          radius,
-          Paint()..color = starColor.withValues(alpha: bright),
-        );
+        starPaint.color = starColor.withValues(alpha: bright);
+        canvas.drawCircle(Offset(x, y), radius, starPaint);
       }
     }
 
-    // 5. Grain photographique déterministe, quasi invisible.
+    // 5. Grain photographique déterministe (1 seul drawRawPoints mis en cache).
     final grainPaint = Paint()
+      ..strokeWidth = 1.05
+      ..strokeCap = StrokeCap.round
       ..color = (dark ? Colors.white : colors.ink).withValues(
         alpha: dark ? 0.028 : 0.018,
       );
-    for (var i = 0; i < 520; i++) {
-      final x = _frac(i * 0.7548776662466927) * w;
-      final y = _frac(i * 0.5698402909980532 + 0.3) * h;
-      final r = 0.35 + _frac(i * 0.4142135623730951) * 0.5;
-      canvas.drawCircle(Offset(x, y), r, grainPaint);
-    }
+    canvas.drawRawPoints(PointMode.points, _grainPointsFor(size), grainPaint);
   }
 
   static double _frac(double value) => value - value.floorToDouble();
@@ -302,22 +318,19 @@ class _AuroraBackdropPainter extends CustomPainter {
     );
     canvas.rotate(rotation);
     // Graduations d'astrolabe.
+    final tickPaint = Paint()..strokeCap = StrokeCap.round;
     for (var i = 0; i < 48; i++) {
       final angle = i / 48 * math.pi * 2;
       final major = i % 6 == 0;
       final inner = radius * (major ? 0.925 : 0.955);
       final outer = radius * 1.015;
       final dir = Offset(math.cos(angle), math.sin(angle));
-      canvas.drawLine(
-        dir * inner,
-        dir * outer,
-        Paint()
-          ..strokeWidth = major ? 1.2 : 0.8
-          ..strokeCap = StrokeCap.round
-          ..color = (major ? accent : paintColor).withValues(
-            alpha: alpha * (major ? 1.9 : 0.9) * gain,
-          ),
-      );
+      tickPaint
+        ..strokeWidth = major ? 1.2 : 0.8
+        ..color = (major ? accent : paintColor).withValues(
+          alpha: alpha * (major ? 1.9 : 0.9) * gain,
+        );
+      canvas.drawLine(dir * inner, dir * outer, tickPaint);
     }
     // Arc lumineux tournant.
     canvas.drawArc(

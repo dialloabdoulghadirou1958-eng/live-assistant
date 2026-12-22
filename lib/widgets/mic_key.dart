@@ -59,12 +59,20 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
   }
 
   void _syncPulse() {
+    final live = widget.isActive || widget.isConnecting;
     if (_reduced) {
       _pulse
         ..stop()
         ..value = 0.18;
-    } else if (!_pulse.isAnimating) {
-      _pulse.repeat();
+    } else if (live) {
+      if (!_pulse.isAnimating) {
+        _pulse.repeat();
+      }
+    } else {
+      if (_pulse.isAnimating) {
+        _pulse.stop();
+      }
+      _pulse.value = 0.0;
     }
   }
 
@@ -216,22 +224,18 @@ class _TriggerPainter extends CustomPainter {
     // Graduations de l'astrolabe.
     const tickCount = 40;
     final tickR = coreR + extra * 0.52;
+    final tickPaint = Paint()..strokeCap = StrokeCap.round;
     for (var i = 0; i < tickCount; i++) {
       final angle = i / tickCount * math.pi * 2 + turn * 0.24;
       final major = i % 5 == 0;
       final dir = Offset(math.cos(angle), math.sin(angle));
       final inner = tickR + (major ? 0 : extra * 0.055);
       final outer = tickR + extra * (major ? 0.30 : 0.18) + level * 2.2;
-      canvas.drawLine(
-        c + dir * inner,
-        c + dir * outer,
-        Paint()
-          ..strokeWidth = major ? 1.3 : 0.9
-          ..strokeCap = StrokeCap.round
-          ..color =
-              (major ? Color.lerp(p1, colors.ink, 0.25)! : colors.inkMuted)
-                  .withValues(alpha: (major ? 0.55 : 0.28) + level * 0.16),
-      );
+      tickPaint
+        ..strokeWidth = major ? 1.3 : 0.9
+        ..color = (major ? Color.lerp(p1, colors.ink, 0.25)! : colors.inkMuted)
+            .withValues(alpha: (major ? 0.55 : 0.28) + level * 0.16);
+      canvas.drawLine(c + dir * inner, c + dir * outer, tickPaint);
     }
 
     // Ondes concentriques quand la session est vivante.

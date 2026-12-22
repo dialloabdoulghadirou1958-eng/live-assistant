@@ -31,15 +31,28 @@ void main() {
     });
 
     test('connects with the secondary model selected in settings', () async {
-      await settings.setModel('gemini-live-3.8-thinking');
-      expect(settings.model, 'gemini-live-3.8-thinking');
+      await settings.setModel('gemini-3.8-live-extended-thinking');
+      expect(settings.model, 'gemini-3.8-live-extended-thinking');
 
       final params = buildLiveConnectParameters(
         settings: settings,
         callbacks: const LiveCallbacks(),
       );
 
-      expect(params.model, 'gemini-live-3.8-thinking');
+      expect(params.model, 'gemini-3.8-live-extended-thinking');
+    });
+
+    test('migrates legacy gemini-live-3.8-thinking on load', () async {
+      final legacyStore = InMemorySecureStore();
+      await legacyStore.write('gemini_live_model', 'gemini-live-3.8-thinking');
+      final migrated = UserSettings(secureStore: legacyStore);
+      await migrated.load();
+
+      expect(migrated.model, 'gemini-3.8-live-extended-thinking');
+      expect(
+        await legacyStore.read('gemini_live_model'),
+        'gemini-3.8-live-extended-thinking',
+      );
     });
 
     test('connects with the second secondary model (gemini-live-1)', () async {
@@ -107,6 +120,17 @@ void main() {
         params.systemInstruction?.parts?.single.text,
         UserSettings.defaultSystemInstruction,
       );
+    });
+
+    test('enables session resumption and context window compression', () {
+      final params = buildLiveConnectParameters(
+        settings: settings,
+        callbacks: const LiveCallbacks(),
+      );
+
+      expect(params.sessionResumption, isNotNull);
+      expect(params.contextWindowCompression, isNotNull);
+      expect(params.contextWindowCompression!.slidingWindow, isNotNull);
     });
   });
 }

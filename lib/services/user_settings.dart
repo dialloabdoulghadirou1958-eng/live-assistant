@@ -49,7 +49,12 @@ class UserSettings extends ChangeNotifier {
   static const knownModels = <String, String>{
     defaultModel: 'Modèle principal · conversation temps réel',
     'gemini-live-1': 'Modèle secondaire · réactivité maximale',
-    'gemini-live-3.8-thinking': 'Modèle secondaire · raisonnement approfondi',
+    'gemini-3.8-live-extended-thinking':
+        'Modèle secondaire · raisonnement approfondi',
+  };
+
+  static const _legacyModelMigrations = <String, String>{
+    'gemini-live-3.8-thinking': 'gemini-3.8-live-extended-thinking',
   };
 
   final SecureStore secureStore_;
@@ -93,10 +98,16 @@ class UserSettings extends ChangeNotifier {
     _apiKey = await secureStore_.read(_apiKeyKey);
     _voice = (await secureStore_.read(_voiceKey)) ?? _voice;
     _language = (await secureStore_.read(_languageKey)) ?? _language;
-    final model = await secureStore_.read(_modelKey);
-    _model = (model != null && knownModels.containsKey(model))
-        ? model
+    final rawModel = await secureStore_.read(_modelKey);
+    final migratedModel = rawModel == null
+        ? null
+        : (_legacyModelMigrations[rawModel] ?? rawModel);
+    _model = (migratedModel != null && knownModels.containsKey(migratedModel))
+        ? migratedModel
         : defaultModel;
+    if (migratedModel != null && migratedModel != rawModel) {
+      await secureStore_.write(_modelKey, _model);
+    }
     final theme = await secureStore_.read(_themeModeKey);
     _themeMode = ThemeMode.values.firstWhere(
       (m) => m.name == theme,

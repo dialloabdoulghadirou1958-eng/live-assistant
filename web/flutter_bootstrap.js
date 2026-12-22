@@ -1,0 +1,80 @@
+{{flutter_js}}
+{{flutter_build_config}}
+
+(function () {
+  window._flutter = window._flutter || {};
+  window._flutter.buildConfig = window._flutter.buildConfig || {};
+  // Force local CanvasKit/Skwasm assets so the iframe preview never depends on gstatic.com.
+  window._flutter.buildConfig.useLocalCanvasKit = true;
+
+  var baseConfig = {
+    canvasKitBaseUrl: 'canvaskit/',
+    forceSingleThreadedSkwasm: true,
+    suppressMultithreadingWarning: true,
+  };
+
+  function getDart2JsBuilds(builds) {
+    if (!Array.isArray(builds)) return [];
+    return builds.filter(function (b) {
+      return b && b.compileTarget === 'dart2js' && b.renderer === 'canvaskit';
+    });
+  }
+
+  function hasWasmBuild(builds) {
+    if (!Array.isArray(builds)) return false;
+    return builds.some(function (b) {
+      return b && b.compileTarget === 'dart2wasm';
+    });
+  }
+
+  function bootWithConfig(config) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var maybePromise = _flutter.loader.load({
+          config: config,
+          onEntrypointLoaded: async function (engineInitializer) {
+            try {
+              var appRunner = await engineInitializer.initializeEngine(config);
+              await appRunner.runApp();
+              resolve();
+            } catch (err) {
+              reject(err);
+            }
+          },
+        });
+        if (maybePromise && typeof maybePromise.catch === 'function') {
+          maybePromise.catch(reject);
+        }
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  function showFatalError(err) {
+    console.error('[flutter_bootstrap] Failed to start Flutter app:', err);
+    var statusEl = document.getElementById('loading-status');
+    if (statusEl) {
+      statusEl.textContent = 'Impossible de charger l’application. Vérifiez la console.';
+    }
+  }
+
+  var originalBuilds = window._flutter.buildConfig.builds;
+  var fallbackBuilds = getDart2JsBuilds(originalBuilds);
+
+  // If a wasm build is present, try it first (mono-thread skwasm) and fall back
+  // automatically to dart2js + canvaskit on any error (e.g. iframe restrictions).
+  bootWithConfig(baseConfig).catch(function (err) {
+    if (hasWasmBuild(originalBuilds) && fallbackBuilds.length > 0) {
+      console.warn('[flutter_bootstrap] Skwasm failed, falling back to dart2js + canvaskit:', err);
+      window._flutter.buildConfig.builds = fallbackBuilds;
+      bootWithConfig({
+        canvasKitBaseUrl: 'canvaskit/',
+        renderer: 'canvaskit',
+        suppressMultithreadingWarning: true,
+      }).catch(showFatalError);
+    } else {
+      showFatalError(err);
+    }
+  });
+})();

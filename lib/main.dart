@@ -78,7 +78,8 @@ class _LiveAssistantAppState extends State<LiveAssistantApp> {
               : HomeScreen(manager: _manager, settings: widget.settings),
           routes: {
             // Named route kept for deep-testing convenience.
-            'settings': (_) => SettingsScreen(settings: widget.settings),
+            'settings': (_) =>
+                SettingsScreen(settings: widget.settings, manager: _manager),
           },
         );
       },

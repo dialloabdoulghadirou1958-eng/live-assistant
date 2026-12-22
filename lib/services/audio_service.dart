@@ -9,24 +9,35 @@ import 'live_audio_service.dart';
 /// Production [LiveAudioService]: `record` microphone capture and a
 /// single continuous SoLoud buffer-stream player.
 ///
-/// - Input : 16-bit PCM, 16 000 Hz, mono (echo cancel + noise suppress
-///   requested; applied by the platform when supported).
+/// - Input : 16-bit PCM, 16 000 Hz, mono (echo cancel, noise suppress,
+///   auto gain, Android `voiceCommunication` + `modeInCommunication`, and
+///   Bluetooth/headset hot-swap via [AudioRouteChangeMode.follow]).
 /// - Output: 16-bit PCM, 24 000 Hz, mono, fed into one buffer stream
-///   (never one player per fragment).
+///   (never one player per fragment) with low pre-buffer latency (120 ms)
+///   and a bounded ring buffer (30 s, avoiding SoLoud's 100 MB default).
 ///
-/// Playback chunks are serialized through [_playChain] and tagged with a
-/// [_playbackEpoch]. [flushPlayback] bumps the epoch, so chunks queued
-/// just before a barge-in can never resurrect the interrupted response
-/// by completing after the flush.
+/// Playback operations (chunk append, flush, stop, dispose) are serialized
+/// through [_playChain] and tagged with a [_playbackEpoch]. [flushPlayback]
+/// and [stopPlayback] bump the epoch synchronously so queued chunks queued
+/// just before a barge-in can never resurrect the interrupted response.
 class AudioService implements LiveAudioService {
+  /// Target pre-buffer before playback unpauses (SoLoud defaults to 2.0 s).
+  static const double _bufferingTimeNeedsSeconds = 0.12;
+
+  /// Upper bound for the continuous playback buffer (SoLoud defaults to 100 MB).
+  static const Duration _maxBufferSizeDuration = Duration(seconds: 30);
+
   AudioRecorder? _recorder;
   StreamSubscription<Uint8List>? _micSub;
+  bool _permissionConfirmed = false;
 
   AudioSource? _playbackSource;
+  SoundHandle? _playbackHandle;
   Future<void>? _soloudInit;
   bool _soloudInitialized = false;
   Future<void> _playChain = Future<void>.value();
   int _playbackEpoch = 0;
+  bool _disposed = false;
 
   final _micAmplitude = ValueNotifier<double>(0);
   final _outputAmplitude = ValueNotifier<double>(0);
@@ -47,15 +58,22 @@ class AudioService implements LiveAudioService {
   @override
   Future<bool> ensureMicPermission() async {
     final recorder = _recorder ??= AudioRecorder();
-    return recorder.hasPermission();
+    final granted = await recorder.hasPermission();
+    _permissionConfirmed = granted;
+    return granted;
   }
 
   @override
   Future<String?> startMic(void Function(Uint8List chunk) onChunk) async {
+    if (_disposed) return 'Service audio arrêté.';
     if (_micSub != null) return null; // already running
     final recorder = _recorder ??= AudioRecorder();
     try {
-      if (!await recorder.hasPermission()) {
+      final granted = await recorder.hasPermission(
+        request: !_permissionConfirmed,
+      );
+      _permissionConfirmed = granted;
+      if (!granted) {
         return 'Permission micro refusée.';
       }
       final stream = await recorder.startStream(
@@ -63,12 +81,20 @@ class AudioService implements LiveAudioService {
           encoder: AudioEncoder.pcm16bits,
           sampleRate: 16000,
           numChannels: 1,
+          autoGain: true,
           echoCancel: true,
           noiseSuppress: true,
+          audioRouteChange: AudioRouteChangeMode.follow,
+          androidConfig: AndroidRecordConfig(
+            manageBluetooth: true,
+            audioSource: AndroidAudioSource.voiceCommunication,
+            audioManagerMode: AudioManagerMode.modeInCommunication,
+          ),
         ),
       );
       _micSub = stream.listen(
         (chunk) {
+          if (_disposed) return;
           _micAmplitude.value = pcmAmplitude(chunk);
           try {
             onChunk(chunk);
@@ -78,6 +104,13 @@ class AudioService implements LiveAudioService {
         },
         onError: (Object e) {
           debugPrint('Mic stream error (${e.runtimeType})');
+        },
+        onDone: () {
+          // OS, browser, or Bluetooth disconnected the stream unexpectedly.
+          _micSub = null;
+          if (!_disposed) {
+            _micAmplitude.value = 0;
+          }
         },
       );
       return null;
@@ -89,14 +122,18 @@ class AudioService implements LiveAudioService {
 
   @override
   Future<void> stopMic() async {
+    final sub = _micSub;
+    _micSub = null;
+    await sub?.cancel();
     try {
       await _recorder?.stop();
     } catch (_) {
       // Recorder already stopped (e.g. by the platform in background).
     }
-    await _micSub?.cancel();
-    _micSub = null;
-    _micAmplitude.value = 0;
+    _permissionConfirmed = false;
+    if (!_disposed) {
+      _micAmplitude.value = 0;
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -110,49 +147,74 @@ class AudioService implements LiveAudioService {
     });
   }
 
-  @override
-  Future<void> playPcmChunk(Uint8List pcm) {
-    _outputAmplitude.value = pcmAmplitude(pcm);
-    final epoch = _playbackEpoch;
-    final task = _playChain.then((_) async {
-      if (epoch != _playbackEpoch) return; // flushed/stopped meanwhile
-      await _ensurePlaybackInitialized();
-      if (epoch != _playbackEpoch) return;
-      _playbackSource ??= SoLoud.instance.setBufferStream(
-        sampleRate: 24000,
-        channels: Channels.mono,
-        format: BufferType.s16le,
-        bufferingType: BufferingType.released,
-      );
-      final source = _playbackSource!;
-      SoLoud.instance.addAudioDataStream(source, pcm);
-      // (Re)start playback when the stream was idle so the voice starts
-      // as soon as data arrives, without restarting per fragment.
-      if (SoLoud.instance.getActiveVoiceCount() == 0) {
-        SoLoud.instance.play(source);
-      }
-    });
+  Future<void> _enqueuePlayback(Future<void> Function() operation) {
+    final task = _playChain.then((_) => operation());
     _playChain = task.catchError((Object e) {
-      debugPrint('Playback chunk failed (${e.runtimeType})');
+      debugPrint('Playback operation failed (${e.runtimeType})');
     });
     return _playChain;
   }
 
   @override
-  Future<void> flushPlayback() async {
+  Future<void> playPcmChunk(Uint8List pcm) {
+    if (_disposed || pcm.isEmpty) return Future<void>.value();
+    final epoch = _playbackEpoch;
+    return _enqueuePlayback(() async {
+      if (_disposed || epoch != _playbackEpoch) return;
+      await _ensurePlaybackInitialized();
+      if (_disposed || epoch != _playbackEpoch) return;
+      _playbackSource ??= SoLoud.instance.setBufferStream(
+        sampleRate: 24000,
+        channels: Channels.mono,
+        format: BufferType.s16le,
+        bufferingType: BufferingType.released,
+        bufferingTimeNeeds: _bufferingTimeNeedsSeconds,
+        maxBufferSizeDuration: _maxBufferSizeDuration,
+      );
+      final source = _playbackSource!;
+      SoLoud.instance.addAudioDataStream(source, pcm);
+      _outputAmplitude.value = pcmAmplitude(pcm);
+      // (Re)start playback only when our own voice handle is missing or ended,
+      // avoiding interference with any unrelated SoLoud voices.
+      final handle = _playbackHandle;
+      final isPlaying =
+          handle != null && SoLoud.instance.getIsValidVoiceHandle(handle);
+      if (!isPlaying) {
+        _playbackHandle = SoLoud.instance.play(source);
+      }
+    });
+  }
+
+  @override
+  Future<void> flushPlayback() {
     _playbackEpoch++;
-    _outputAmplitude.value = 0;
-    final source = _playbackSource;
-    if (source == null) return;
-    try {
-      SoLoud.instance.resetBufferStream(source);
-    } catch (_) {
-      // Some engines refuse a reset while buffering; dispose instead.
-      await _disposePlaybackSource();
+    if (!_disposed) {
+      _outputAmplitude.value = 0;
     }
+    return _enqueuePlayback(() async {
+      final source = _playbackSource;
+      if (source == null) return;
+      try {
+        SoLoud.instance.resetBufferStream(source);
+      } catch (_) {
+        // Some engines refuse a reset while buffering; dispose instead.
+        await _disposePlaybackSource();
+      }
+    });
   }
 
   Future<void> _disposePlaybackSource() async {
+    final handle = _playbackHandle;
+    _playbackHandle = null;
+    if (handle != null && _soloudInitialized) {
+      try {
+        if (SoLoud.instance.getIsValidVoiceHandle(handle)) {
+          await SoLoud.instance.stop(handle);
+        }
+      } catch (_) {
+        // Voice already stopped.
+      }
+    }
     final source = _playbackSource;
     if (source == null) return;
     _playbackSource = null;
@@ -164,10 +226,12 @@ class AudioService implements LiveAudioService {
   }
 
   @override
-  Future<void> stopPlayback() async {
+  Future<void> stopPlayback() {
     _playbackEpoch++;
-    _outputAmplitude.value = 0;
-    await _disposePlaybackSource();
+    if (!_disposed) {
+      _outputAmplitude.value = 0;
+    }
+    return _enqueuePlayback(_disposePlaybackSource);
   }
 
   // ---------------------------------------------------------------------
@@ -176,8 +240,11 @@ class AudioService implements LiveAudioService {
 
   @override
   Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _playbackEpoch++;
     await stopMic();
-    await stopPlayback();
+    await _enqueuePlayback(_disposePlaybackSource);
     if (_soloudInitialized) {
       try {
         SoLoud.instance.deinit();

@@ -46,9 +46,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Android suspend le micro en arrière-plan : on ferme proprement la
-    // session plutôt que d'écrire dans un enregistreur suspendu.
-    if (state == AppLifecycleState.paused) {
+    // Android suspend le micro en arrière-plan (et à la fermeture) : on ferme
+    // proprement la session plutôt que d'écrire dans un enregistreur suspendu.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
       unawaited(manager.suspendForBackground());
     }
   }
@@ -65,7 +66,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _openSettings() async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => SettingsScreen(settings: widget.settings),
+        builder: (_) =>
+            SettingsScreen(settings: widget.settings, manager: manager),
       ),
     );
   }
@@ -172,7 +174,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               : AppMotion.fast,
                           curve: AppMotion.enter,
                           alignment: Alignment.bottomCenter,
-                          child: error == null
+                          child: manager.isReconnecting
+                              ? _ReconnectBanner(
+                                  attempt: manager.reconnectAttempt,
+                                  maxAttempts: manager.maxReconnectAttempts,
+                                  resumable: manager.isSessionResumable,
+                                )
+                              : error == null
                               ? const SizedBox(width: double.infinity)
                               : _ErrorBanner(
                                   message: error,
@@ -505,6 +513,69 @@ class _ErrorBanner extends StatelessWidget {
                 background: Colors.transparent,
                 borderColor: colors.error.withValues(alpha: 0.35),
                 onPressed: onDismiss,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bannière de reconnexion automatique
+// ---------------------------------------------------------------------------
+
+class _ReconnectBanner extends StatelessWidget {
+  const _ReconnectBanner({
+    required this.attempt,
+    required this.maxAttempts,
+    required this.resumable,
+  });
+
+  final int attempt;
+  final int maxAttempts;
+  final bool resumable;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final label = resumable
+        ? 'Reprise de session en cours ($attempt/$maxAttempts)…'
+        : 'Reconnexion en cours ($attempt/$maxAttempts)…';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Semantics(
+        liveRegion: true,
+        child: AuroraPanel(
+          radius: 22,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          blurred: false,
+          shadow: false,
+          tint: colors.accentSoft,
+          glowColor: colors.spectrumMid,
+          child: Row(
+            children: [
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: colors.accent,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.bodySmall.copyWith(
+                    color: colors.ink,
+                    fontSize: 12.6,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ],
           ),

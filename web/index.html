@@ -33,7 +33,7 @@
     screen, and it is up to the app to keep its own content out of the way,
     which is what `SafeArea` is for.
   -->
-  <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -46,16 +46,139 @@
 
   <title>Live Assistant</title>
   <link rel="manifest" href="manifest.json">
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #F4F2FC;
+      color: #16132E;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      html, body {
+        background: #060816;
+        color: #F5F3FF;
+      }
+      #flutter-loader .loader-sub {
+        color: #B9B5DE;
+      }
+      #flutter-loader .loader-ring {
+        border-color: rgba(255, 255, 255, 0.14);
+        border-top-color: #8D91FF;
+        border-right-color: #5DE8DD;
+      }
+    }
+
+    #flutter-loader {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      background: inherit;
+      transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.32s;
+    }
+
+    #flutter-loader.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    #flutter-loader .loader-orb {
+      position: relative;
+      width: 72px;
+      height: 72px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #flutter-loader .loader-core {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #36D6CB 0%, #6F7BFF 52%, #FF9CD6 100%);
+      box-shadow: 0 0 28px rgba(111, 123, 255, 0.42);
+      animation: loader-pulse 1.9s ease-in-out infinite;
+    }
+
+    #flutter-loader .loader-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      border: 2px solid rgba(42, 36, 102, 0.12);
+      border-top-color: #6F7BFF;
+      border-right-color: #36D6CB;
+      animation: loader-spin 1.15s linear infinite;
+    }
+
+    #flutter-loader .loader-title {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    #flutter-loader .loader-sub {
+      font-size: 13px;
+      color: #57527A;
+      text-align: center;
+      max-width: 280px;
+      padding: 0 16px;
+    }
+
+    @keyframes loader-spin {
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes loader-pulse {
+      0%, 100% { transform: scale(0.92); opacity: 0.85; }
+      50% { transform: scale(1.06); opacity: 1; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      #flutter-loader .loader-ring,
+      #flutter-loader .loader-core {
+        animation: none;
+      }
+    }
+  </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
+  <div id="flutter-loader" role="status" aria-live="polite" aria-label="Chargement de Live Assistant">
+    <div class="loader-orb" aria-hidden="true">
+      <div class="loader-ring"></div>
+      <div class="loader-core"></div>
+    </div>
+    <div class="loader-title">Live Assistant</div>
+    <div class="loader-sub" id="loading-status">Initialisation de l’application…</div>
+  </div>
 
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <script>
+    (function () {
+      var removed = false;
+      function dismissLoader() {
+        if (removed) return;
+        removed = true;
+        var el = document.getElementById('flutter-loader');
+        if (!el) return;
+        el.classList.add('hidden');
+        setTimeout(function () {
+          if (el.parentNode) el.parentNode.removeChild(el);
+        }, 380);
+      }
+      window.addEventListener('flutter-first-frame', dismissLoader, { once: true });
+    })();
+  </script>
+
   <!-- flutter_soloud (web): required since plugin v5 to init the WASM engine -->
   <script src="assets/packages/flutter_soloud/web/init_soloud.js" defer></script>
   <script src="flutter_bootstrap.js" async></script>

@@ -327,6 +327,7 @@ class _EclatOrbPainter extends CustomPainter {
     final tickRadius = r * 0.855;
     final tickRotation = t * 0.028;
     final tickBase = dark ? Colors.white : colors.ink;
+    final tickPaint = Paint()..strokeCap = StrokeCap.round;
     for (var i = 0; i < tickCount; i++) {
       final angle = i / tickCount * math.pi * 2 + tickRotation;
       final major = i % 6 == 0;
@@ -334,17 +335,12 @@ class _EclatOrbPainter extends CustomPainter {
       final inner = tickRadius + (major ? r * 0.0 : r * 0.012);
       final outer =
           tickRadius + r * (major ? 0.036 : 0.018) * (1 + 0.12 * energy);
-      canvas.drawLine(
-        c + dir * inner,
-        c + dir * outer,
-        Paint()
-          ..strokeWidth = math.max(0.8, (major ? 1.35 : 0.9) * unit)
-          ..strokeCap = StrokeCap.round
-          ..color = (major ? mix3(0.45) : tickBase).withValues(
-            alpha:
-                (major ? 0.42 : 0.16) * (1 - 0.35 * errorMix) + energy * 0.08,
-          ),
-      );
+      tickPaint
+        ..strokeWidth = math.max(0.8, (major ? 1.35 : 0.9) * unit)
+        ..color = (major ? mix3(0.45) : tickBase).withValues(
+          alpha: (major ? 0.42 : 0.16) * (1 - 0.35 * errorMix) + energy * 0.08,
+        );
+      canvas.drawLine(c + dir * inner, c + dir * outer, tickPaint);
     }
 
     // ---------------------------------------------------------------------
@@ -355,6 +351,9 @@ class _EclatOrbPainter extends CustomPainter {
     final maxBar = r * 0.112;
     final barWidth = math.max(1.45, 2.15 * unit);
     final barSpin = t * (active ? 0.06 : 0.022);
+    final barPaint = Paint()
+      ..strokeWidth = barWidth
+      ..strokeCap = StrokeCap.round;
     for (var i = 0; i < barCount; i++) {
       final angle = i / barCount * math.pi * 2 - math.pi / 2 + barSpin;
       final waveA =
@@ -387,15 +386,8 @@ class _EclatOrbPainter extends CustomPainter {
         0.0,
         1.0,
       );
-      final barColor = mix3(mix);
-      canvas.drawLine(
-        c + dir * barBase,
-        c + dir * (barBase + len),
-        Paint()
-          ..color = barColor.withValues(alpha: alpha.clamp(0.0, 1.0))
-          ..strokeWidth = barWidth
-          ..strokeCap = StrokeCap.round,
-      );
+      barPaint.color = mix3(mix).withValues(alpha: alpha.clamp(0.0, 1.0));
+      canvas.drawLine(c + dir * barBase, c + dir * (barBase + len), barPaint);
     }
 
     // Couronne interne et arcs tournants.

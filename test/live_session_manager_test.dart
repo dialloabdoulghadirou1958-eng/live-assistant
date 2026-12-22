@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,7 @@ import 'package:gemini_live/gemini_live.dart';
 import 'package:jumia/models/transcript_entry.dart';
 import 'package:jumia/services/live_audio_service.dart';
 import 'package:jumia/services/live_session_manager.dart';
+import 'package:jumia/services/reconnect_policy.dart';
 import 'package:jumia/services/user_settings.dart';
 
 import 'fakes/fake_live_audio_service.dart';
@@ -213,4 +216,96 @@ void main() {
       expect(pcmAmplitude(bytes), greaterThan(0.9));
     });
   });
+
+  group('JitteredReconnectPolicy', () {
+    test('bounds delays within initialDelay and maxDelay with jitter', () {
+      final policy = JitteredReconnectPolicy(
+        maxAttempts: 5,
+        initialDelay: const Duration(milliseconds: 500),
+        maxDelay: const Duration(seconds: 4),
+        backoffMultiplier: 2.0,
+        jitterRatio: 0.25,
+        random: math.Random(42),
+      );
+
+      for (var sample = 0; sample < 20; sample++) {
+        final d0 = policy.delayForAttempt(0);
+        expect(d0.inMilliseconds, inInclusiveRange(500, 625));
+
+        final d1 = policy.delayForAttempt(1);
+        expect(d1.inMilliseconds, inInclusiveRange(750, 1250));
+
+        final d10 = policy.delayForAttempt(10);
+        expect(d10.inMilliseconds, inInclusiveRange(3000, 4000));
+      }
+    });
+
+    test('zero jitter returns exact deterministic exponential delay', () {
+      final policy = JitteredReconnectPolicy(
+        initialDelay: const Duration(milliseconds: 500),
+        maxDelay: const Duration(seconds: 8),
+        jitterRatio: 0.0,
+      );
+
+      expect(policy.delayForAttempt(0), const Duration(milliseconds: 500));
+      expect(policy.delayForAttempt(1), const Duration(seconds: 1));
+      expect(policy.delayForAttempt(2), const Duration(seconds: 2));
+      expect(policy.delayForAttempt(5), const Duration(seconds: 8));
+    });
+  });
+
+  group('Session lifecycle hardening', () {
+    test('wires reconnectPolicy and exposes non-sensitive defaults', () async {
+      final settings = UserSettings(secureStore: InMemorySecureStore());
+      await settings.load();
+      await settings.setApiKey('test-key');
+      final audio = FakeLiveAudioService();
+      final policy = JitteredReconnectPolicy(maxAttempts: 4, jitterRatio: 0.0);
+      final manager = LiveSessionManager(
+        settings: settings,
+        audio: audio,
+        reconnectPolicy: policy,
+      );
+      addTearDown(manager.dispose);
+      await _settle();
+
+      expect(manager.maxReconnectAttempts, 4);
+      expect(manager.isReconnecting, isFalse);
+      expect(manager.reconnectAttempt, 0);
+      expect(manager.controllerForTest?.reconnectPolicy, same(policy));
+      expect(LiveSessionManager.transportLabel, contains('WebSocket'));
+    });
+
+    test('stop() during pending mic permission cancels start()', () async {
+      final settings = UserSettings(secureStore: InMemorySecureStore());
+      await settings.load();
+      await settings.setApiKey('test-key');
+      final gate = Completer<bool>();
+      final audio = _DelayedPermissionAudio(gate.future);
+      final manager = LiveSessionManager(settings: settings, audio: audio);
+      addTearDown(manager.dispose);
+
+      final startFuture = manager.start();
+      await _settle();
+      expect(manager.uiState, LiveSessionUiState.connecting);
+
+      await manager.stop();
+      expect(manager.uiState, LiveSessionUiState.disconnected);
+
+      gate.complete(true);
+      final result = await startFuture;
+      expect(result, isNull);
+      expect(manager.uiState, LiveSessionUiState.disconnected);
+      expect(audio.micStarted, isFalse);
+    });
+  });
+}
+
+class _DelayedPermissionAudio extends FakeLiveAudioService {
+  _DelayedPermissionAudio(this._permission);
+
+  final Future<bool> _permission;
+
+  @override
+  Future<bool> ensureMicPermission() => _permission;
 }
