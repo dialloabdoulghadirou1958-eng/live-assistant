@@ -1,7 +1,7 @@
 # Live Assistant
 
 Application personnelle Flutter de conversation vocale temps réel avec
-**Google Gemini Live** (`gemini-3.8-live`), directement depuis l'appareil :
+**Google Gemini Live 1** (`gemini-live-1`), directement depuis l'appareil :
 **aucun backend personnel** (ni serveur, ni Firebase, ni Supabase, ni proxy).
 Le téléphone parle au WebSocket officiel Google `BidiGenerateContent` via le
 package `gemini_live` 2026.12.20. Sur Android/iOS, le connecteur natif propose
@@ -68,12 +68,14 @@ les conversations vocales.
 
 - Clé API : saisie masquée/visible, test réel auprès de Google, modification,
   suppression (dialogue de confirmation).
-- Voix : 8 voix prédéfinies supportées par le modèle (Puck, Charon, Kore,
-  Fenrir, Aoede, Leda, Orus, Zephyr).
-- Langue : conditionnement vocal (`speech_config.language_code`, supporté par
-  `gemini-3.8-live`) et indice de transcription — français par défaut.
-- Modèle : `gemini-3.8-live` par défaut ; `gemini-4-live` reste disponible
-  comme option de compatibilité.
+- Voix : `Fola` sur `gemini-live-1` ; les huit préréglages historiques
+  (Puck, Charon, Kore, Fenrir, Aoede, Leda, Orus, Zephyr) sont proposés avec
+  `gemini-4-live`. Le sélecteur n'affiche que les voix documentées pour le
+  modèle choisi.
+- Langue : conditionnement vocal (`speech_config.language_code`) et
+  transcription — français par défaut.
+- Modèle : `gemini-live-1` par défaut (clé API avec facturation activée) ;
+  `gemini-4-live` reste le choix compatible avec l'offre gratuite.
 - Instruction système personnalisable (français par défaut).
 - Thème clair / sombre / système.
 
@@ -115,14 +117,18 @@ n'ajoute donc pas ce relais.
 **Pourquoi pas Opus ?** Opus est un codec à pertes (même lorsqu'il est réglé
 pour une qualité vocale très élevée) : il ne garantit pas la conservation
 bit-à-bit des échantillons PCM. Il est donc incompatible avec l'exigence
-« strictement sans perte » de ce projet. Le transport WebRTC de la nouvelle
-Live Interactions API est une autre architecture ; l'exemple officiel Google
-est basé sur le SDK JavaScript dans un navigateur et des jetons éphémères
-créés côté serveur. Cette application Flutter native reste sur
-`BidiGenerateContent` tant qu'un transport mobile et la gestion sécurisée des
-jetons n'ont pas été intégrés et testés. Les modèles `gemini-live-1` et
-`gemini-live-duplex-1` du nouvel API ne sont donc pas proposés comme choix
-automatique dans cette version.
+« strictement sans perte » de ce projet.
+
+Google confirme que `gemini-live-1` est le modèle stable de production et
+qu'il fonctionne aussi sur `BidiGenerateContent` WebSocket ; il nécessite une
+clé API payante. `gemini-4-live` reste prévu pour l'offre gratuite. Cette
+application utilise donc `gemini-live-1` sur son transport WebSocket existant,
+sans prétendre avoir migré vers WebRTC. La nouvelle Live Interactions API
+recommande WebRTC pour les clients mobiles/navigateurs, avec création d'une
+interaction `store: false` et jetons éphémères côté serveur. Ce flux WebRTC
+n'est pas encore intégré dans cette application Flutter personnelle sans
+backend ; `gemini-live-duplex-1`, qui ne prend pas en charge
+`BidiGenerateContent`, n'est pas proposé ici.
 
 Après épuisement de la politique de reconnexion, le gestionnaire attend une
 courte fenêtre de stabilisation, vérifie que la session est toujours
