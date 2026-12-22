@@ -68,8 +68,9 @@ class AudioService implements LiveAudioService {
           encoder: AudioEncoder.pcm16bits,
           sampleRate: 16000,
           numChannels: 1,
-          // 1,280 bytes = 40 ms at 16 kHz / mono / 16-bit PCM.
-          // Native recorders may clamp this to their platform minimum.
+          // Request finer streaming callbacks where the native recorder
+          // supports them. PcmFrameAssembler below enforces exact 40 ms frames
+          // independently of platform-specific callback chunk sizes.
           streamBufferSize: 1280,
           echoCancel: true,
           noiseSuppress: true,
