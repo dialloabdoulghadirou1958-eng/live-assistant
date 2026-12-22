@@ -15,7 +15,7 @@ void main() {
     setUp(() async {
       settings = UserSettings(secureStore: InMemorySecureStore());
       await settings.load();
-      await settings.setVoice('Kore');
+      await settings.setVoice('Fola');
       await settings.setLanguage('fr-CA');
     });
 
@@ -25,7 +25,7 @@ void main() {
         callbacks: const LiveCallbacks(),
       );
 
-      expect(params.model, 'gemini-3.8-live');
+      expect(params.model, 'gemini-live-1');
       expect(params.model, UserSettings.defaultModel);
       expect(params.config?.responseModalities, contains(Modality.AUDIO));
       expect(params.sessionResumption, isNotNull);
@@ -44,16 +44,16 @@ void main() {
       expect(params.model, 'gemini-4-live');
     });
 
-    test('can explicitly select the recommended Gemini Live 1 model', () async {
-      await settings.setModel('gemini-3.8-live');
-      expect(settings.model, 'gemini-3.8-live');
+    test('selects the recommended Gemini Live 1 model', () async {
+      await settings.setModel('gemini-live-1');
+      expect(settings.model, 'gemini-live-1');
 
       final params = buildLiveConnectParameters(
         settings: settings,
         callbacks: const LiveCallbacks(),
       );
 
-      expect(params.model, 'gemini-3.8-live');
+      expect(params.model, 'gemini-live-1');
     });
 
     test('unknown stored models fall back to the default', () async {
@@ -79,7 +79,7 @@ void main() {
         expect(json.containsKey('voice'), isFalse);
         final voiceConfig = json['voice_config'] as Map<String, dynamic>;
         expect(voiceConfig.containsKey('voice'), isFalse);
-        expect(voiceConfig['prebuilt_voice_config']['voice_name'], 'Kore');
+        expect(voiceConfig['prebuilt_voice_config']['voice_name'], 'Fola');
         expect(json['language_code'], 'fr-CA');
       },
     );
