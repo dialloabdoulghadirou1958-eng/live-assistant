@@ -21,7 +21,8 @@ Android configuré dans le dépôt : AGP `9.3.1`, Kotlin `2.4.20`, Gradle `9.5.0
 | Élément supprimé | Type | Justification vérifiée |
 |---|---|---|
 | `lib/widgets/gradient_button.dart` (`GradientButton`) | Code mort | Wrapper de compatibilité autour de `StudioButton`, **0 import** dans `lib/` et `test/`. |
-| `build/web/canvaskit/**/*.js.symbols` (en local + dans `deploy-web.yml`) | Symboles debug Web | Fichiers de symboles (`8,3 Mo`) jamais chargés au runtime par le navigateur. |
+| `.github/workflows/deploy-web.yml` | Workflow CI Web | Supprimé à la demande de l'utilisateur pour concentrer la CI sur le build APK Android (l'aperçu Web local `web/` + `serve-flutter.mjs` reste intact). |
+| `build/web/canvaskit/**/*.js.symbols` (en local) | Symboles debug Web | Fichiers de symboles (`8,3 Mo`) jamais chargés au runtime par le navigateur. |
 
 **Éléments volontairement conservés :**
 - **Aucune dépendance directe supprimée** : `flutter_webrtc 1.8.0` est requis pour le transport WebRTC `v1beta` ; `flutter_soloud 5.6.1` et `record 7.2.0` + `gemini_live` sont requis pour le transport WebSocket `BidiGenerateContent` ; `flutter_secure_storage 11.2.0` stocke la clé API et les préférences ; `http 1.2.0` sert aux appels REST ; `material_ui 1.1.0` porte les composants Material 3.
@@ -57,14 +58,13 @@ Android configuré dans le dépôt : AGP `9.3.1`, Kotlin `2.4.20`, Gradle `9.5.0
 ## 4. Optimisations Android ARM64 & R8
 
 - **`android/app/proguard-rules.pro`** créé : volontairement minimal (aucune règle `-keep` globale qui bloquerait R8). Les règles JNI requises par `flutter_webrtc-1.8.0` sont automatiquement fusionnées via son propre `consumerProguardFiles 'proguard-rules.pro'`.
-- **`android/app/build.gradle.kts`** (`buildTypes.release`) :
-  - `isMinifyEnabled = true`
-  - `isShrinkResources = true`
-  - `proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")`
-  - `ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }` (uniquement en `release`, garantissant l'exclusion des `.so` ARM32/x86/x86_64 y compris depuis l'AAR transitif `io.github.webrtc-sdk:android:150.7871.10`, sans casser le debug sur émulateur).
-- **`.github/workflows/android-apk.yml`** :
-  - Compilation : `flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/debug-symbols/android-arm64` (sans `--analyze-size`, incompatible avec `--split-debug-info` dans la CLI Flutter).
-  - Étape de **vérification bloquante en CI** via `unzip -lv` (détail des tailles) et `unzip -l` confirmant la présence de `lib/arm64-v8a/` et l'**absence totale** de `armeabi`, `armeabi-v7a`, `x86`, `x86_64`.
+- **`android/app/build.gradle.kts`** :
+  - `defaultConfig` : lorsque `--split-per-abi` n'est pas utilisé et qu'une tâche `assemble*Release` est lancée, `ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }` remplace le `PLATFORM_ABI_LIST` (`armeabi-v7a`, `arm64-v8a`, `x86_64`) appliqué par `FlutterPlugin.kt` (`configureAbiWithoutSplits`). Cela exclut les `.so` `x86_64` et `armeabi-v7a` des AAR transitifs (`io.github.webrtc-sdk:android`, `jni`, soit ~23,2 Mo économisés sur l'APK de 55 Mo), sans casser le debug sur émulateur, `--split-per-abi` ni `bundleRelease`.
+  - `buildTypes.release` : `isMinifyEnabled = true`, `isShrinkResources = true`, `proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")`.
+- **`.github/workflows/android-apk.yml`** (seul workflow conservé après suppression de `deploy-web.yml`) :
+  - Actions mises à jour vers les versions Node 24 (`actions/checkout@v7`, `actions/setup-java@v6`, `actions/upload-artifact@v6`, `softprops/action-gh-release@v3`).
+  - Ajout d'un contrôle rapide `flutter analyze`, puis `flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/debug-symbols/android-arm64`.
+  - Étape de **vérification bloquante en CI** via `unzip -lv | sort -k1 -nr | awk 'NR <= 25'` (sans erreur `Broken pipe`) et `unzip -l` confirmant `lib/arm64-v8a/` uniquement.
   - Artefact des symboles d'obfuscation téléversé **séparément** (jamais embarqué dans l'APK).
 
 ---

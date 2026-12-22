@@ -15,10 +15,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -33,6 +33,9 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Analyze Dart code
+        run: flutter analyze
+
       - name: Build ARM64 release APK
         run: |
           flutter build apk --release \
@@ -46,11 +49,14 @@ jobs:
           test -f "$APK"
           ls -lh "$APK"
           echo "=== Largest entries inside APK ==="
-          unzip -lv "$APK" | sort -k1 -nr | head -n 25
+          unzip -lv "$APK" | sort -k1 -nr | awk 'NR <= 25'
           echo "=== Native libraries inside APK ==="
           LIBS="$(unzip -l "$APK" | awk '{print $4}' | grep '^lib/' || true)"
           echo "$LIBS"
-          echo "$LIBS" | grep -q '^lib/arm64-v8a/' || (echo "ERROR: missing arm64-v8a native libs" && exit 1)
+          echo "$LIBS" | grep -q '^lib/arm64-v8a/' || {
+            echo "ERROR: missing arm64-v8a native libs"
+            exit 1
+          }
           if echo "$LIBS" | grep -qE '^lib/(armeabi|armeabi-v7a|x86|x86_64)/'; then
             echo "ERROR: unexpected non-ARM64 native libraries found in APK!"
             exit 1
@@ -58,14 +64,14 @@ jobs:
           echo "OK: APK contains exclusively arm64-v8a native libraries."
 
       - name: Upload ARM64 APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: live-assistant-arm64-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
 
       - name: Upload obfuscation debug symbols (keep private)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: live-assistant-arm64-debug-symbols
           path: build/debug-symbols/android-arm64
@@ -74,7 +80,7 @@ jobs:
 
       - name: Publish GitHub Release (tags v*)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: build/app/outputs/flutter-apk/app-release.apk
           generate_release_notes: true

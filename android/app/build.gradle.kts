@@ -27,6 +27,24 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // FlutterPlugin applies PLATFORM_ABI_LIST (armeabi-v7a, arm64-v8a, x86_64)
+        // to defaultConfig.ndk when --split-per-abi is not used, and AGP unions
+        // buildType.ndk with defaultConfig.ndk. Restrict defaultConfig.ndk to
+        // arm64-v8a for non-split assemble*Release APK builds so transitive AARs
+        // (io.github.webrtc-sdk:android, jni) exclude x86_64/armeabi-v7a, while
+        // keeping debug builds (emulators), --split-per-abi, and AAB bundles intact.
+        if (!project.hasProperty("split-per-abi") &&
+            gradle.startParameter.taskNames.any {
+                it.contains("assemble", ignoreCase = true) &&
+                    it.contains("Release", ignoreCase = true)
+            }
+        ) {
+            ndk {
+                abiFilters.clear()
+                abiFilters.add("arm64-v8a")
+            }
+        }
     }
 
     buildTypes {
@@ -36,20 +54,13 @@ android {
             signingConfig = signingConfigs.getByName("debug")
 
             // Enable R8 code shrinking/optimization and unused resource removal.
-            // Plugin consumer ProGuard rules (e.g. flutter_webrtc) merge automatically.
+            // Plugin consumer ProGuard rules (flutter_webrtc, jni, jni_flutter) merge automatically.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-
-            // Guarantee release APKs contain exclusively ARM64 native libraries
-            // (including transitive AARs such as io.github.webrtc-sdk:android).
-            ndk {
-                abiFilters.clear()
-                abiFilters.add("arm64-v8a")
-            }
         }
     }
 }
