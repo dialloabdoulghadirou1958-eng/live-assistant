@@ -101,6 +101,12 @@ de transmettre du PCM à Google. Ce projet n'a pas ce relais et conserve
 volontairement son architecture sans backend. Aucun compromis de qualité ou
 fausse économie de données n'a donc été introduit.
 
+La reprise de session implique aussi une conservation temporaire du contexte
+par Google. La documentation Google indique une durée de conservation pouvant
+aller jusqu'à 24 heures. Cette option n'est pas compatible avec une exigence
+stricte de Zero Data Retention (ZDR) ; elle pourra être désactivée si cette
+exigence est prioritaire.
+
 ## Sécurité de la clé
 
 La clé reste sur l'appareil (`flutter_secure_storage`), n'est jamais écrite
