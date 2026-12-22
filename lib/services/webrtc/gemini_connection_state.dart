@@ -239,22 +239,22 @@ class GeminiDiagnosticsSnapshot {
   );
 }
 
-/// Safe redaction helper ensuring API keys, bearer strings, or `auth_tokens/`
-/// values never appear in logs or diagnostic strings.
+final _authTokenPathRe = RegExp(r'auth_tokens/[A-Za-z0-9._\-]+');
+final _googleApiKeyRe = RegExp(r'AIza[0-9A-Za-z_\-]{10,}');
+final _querySecretRe = RegExp(r'([?&](?:key|auth_token)=)[^&\s]+');
+final _bearerRe = RegExp(r'(Bearer\s+)[A-Za-z0-9._\-]+', caseSensitive: false);
+final _apiKeyHeaderRe = RegExp(
+  r'(x-goog-api-key\s*[:=]\s*)[^\s,;]+',
+  caseSensitive: false,
+);
+
+/// Safe redaction helper ensuring API keys, bearer strings, header values, or
+/// `auth_tokens/` values never appear in logs or diagnostic strings.
 String sanitizeSensitiveMessage(String raw) {
-  var result = raw;
-  result = result.replaceAll(
-    RegExp(r'auth_tokens/[A-Za-z0-9._\-]+'),
-    'auth_tokens/[REDACTED]',
-  );
-  result = result.replaceAll(RegExp(r'AIza[0-9A-Za-z_\-]{10,}'), '[KEY]');
-  result = result.replaceAll(
-    RegExp(r'([?&](?:key|auth_token)=)[^&\s]+'),
-    r'$1[REDACTED]',
-  );
-  result = result.replaceAll(
-    RegExp(r'(Bearer\s+)[A-Za-z0-9._\-]+', caseSensitive: false),
-    r'$1[REDACTED]',
-  );
-  return result;
+  return raw
+      .replaceAll(_authTokenPathRe, 'auth_tokens/[REDACTED]')
+      .replaceAll(_googleApiKeyRe, '[KEY]')
+      .replaceAllMapped(_querySecretRe, (m) => '${m.group(1)}[REDACTED]')
+      .replaceAllMapped(_bearerRe, (m) => '${m.group(1)}[REDACTED]')
+      .replaceAllMapped(_apiKeyHeaderRe, (m) => '${m.group(1)}[REDACTED]');
 }

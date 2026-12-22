@@ -347,5 +347,92 @@ void main() {
       expect(manager.diagnosticsSnapshot.micTrackPhase, MediaTrackPhase.error);
       manager.dispose();
     });
+
+    test(
+      'releases WebRTC engine cleanly on interaction.completed event',
+      () async {
+        final server = await _startMockGeminiServer(seenPaths: []);
+        addTearDown(server.close);
+        final diagnostics = GeminiDiagnostics();
+        final backend = LocalGeminiBackend(
+          apiKeyProvider: () => 'dev-key',
+          diagnostics: diagnostics,
+          baseUri: Uri.parse('http://127.0.0.1:${server.port}/v1beta'),
+          webrtcBaseUrl: 'http://127.0.0.1:${server.port}/v1beta/interactions',
+        );
+        late _FakeWebRtcEngine engine;
+        final transport = GeminiWebRTCTransport(
+          backend: backend,
+          diagnostics: diagnostics,
+          engineFactory: () => engine = _FakeWebRtcEngine(),
+        );
+
+        expect(
+          await transport.connect(
+            const GeminiSessionRequest(
+              model: 'gemini-live-1',
+              systemInstruction: 'Complete test',
+            ),
+          ),
+          isNull,
+        );
+        engine.callbacks!.onDataChannelMessage(
+          jsonEncode({'event_type': 'interaction.completed'}),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(engine.closed, isTrue);
+        expect(transport.isConnected, isFalse);
+        expect(
+          diagnostics.snapshot.interactionStatus,
+          InteractionStatus.completed,
+        );
+
+        transport.dispose();
+        await backend.dispose();
+        diagnostics.dispose();
+      },
+    );
+
+    test(
+      'rejects mid-session text synchronously on gemini-live-duplex-1',
+      () async {
+        final settings = UserSettings(secureStore: InMemorySecureStore());
+        await settings.load();
+        await settings.setApiKey('dev-key');
+        await settings.setTransportMode(LiveTransportMode.webrtc);
+        await settings.setModel('gemini-live-duplex-1');
+
+        final server = await _startMockGeminiServer(seenPaths: []);
+        addTearDown(server.close);
+        final diagnostics = GeminiDiagnostics();
+        final backend = LocalGeminiBackend(
+          apiKeyProvider: () => settings.effectiveApiKey,
+          diagnostics: diagnostics,
+          baseUri: Uri.parse('http://127.0.0.1:${server.port}/v1beta'),
+          webrtcBaseUrl: 'http://127.0.0.1:${server.port}/v1beta/interactions',
+        );
+        final transport = GeminiWebRTCTransport(
+          backend: backend,
+          diagnostics: diagnostics,
+          engineFactory: () => _FakeWebRtcEngine(),
+        );
+        final manager = LiveSessionManager(
+          settings: settings,
+          audio: FakeLiveAudioService(),
+          backendClient: backend,
+          webrtcTransport: transport,
+          diagnostics: diagnostics,
+        );
+
+        expect(await manager.start(), isNull);
+        expect(manager.sendText('Bonjour'), isFalse);
+        expect(manager.errorMessage, contains('gemini-live-duplex-1'));
+
+        await manager.stop();
+        manager.dispose();
+        transport.dispose();
+        await backend.dispose();
+      },
+    );
   });
 }

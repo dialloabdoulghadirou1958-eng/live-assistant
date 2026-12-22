@@ -268,6 +268,24 @@ class _DiapasonCorePainter extends CustomPainter {
   final AppColors colors;
   final bool reducedMotion;
 
+  // Precomputed unit direction vectors (12 ticks, 36 bars) to avoid 96
+  // trigonometric calls and 48 Offset allocations per frame at 60 fps.
+  static const int _tickCount = 12;
+  static const int _barCount = 36;
+  static final List<Offset> _tickDirs = List<Offset>.generate(_tickCount, (i) {
+    final angle = i / _tickCount * math.pi * 2 - math.pi / 2;
+    return Offset(math.cos(angle), math.sin(angle));
+  }, growable: false);
+  static final List<double> _barAngles = List<double>.generate(
+    _barCount,
+    (i) => i / _barCount * math.pi * 2 - math.pi / 2,
+    growable: false,
+  );
+  static final List<Offset> _barDirs = List<Offset>.generate(_barCount, (i) {
+    final angle = _barAngles[i];
+    return Offset(math.cos(angle), math.sin(angle));
+  }, growable: false);
+
   // Pre-allocated paints reused across frames to avoid GC churn.
   final Paint _ringPaint = Paint()..style = PaintingStyle.stroke;
   final Paint _tickPaint = Paint()
@@ -297,10 +315,7 @@ class _DiapasonCorePainter extends CustomPainter {
     final speakingMix = frame.speakingMix.clamp(0.0, 1.0);
     final connectingMix = frame.connectingMix.clamp(0.0, 1.0);
     final errorMix = frame.errorMix.clamp(0.0, 1.0);
-    final activeMix = math.max(
-      listenMix,
-      math.max(speakingMix, connectingMix),
-    );
+    final activeMix = math.max(listenMix, math.max(speakingMix, connectingMix));
     final level = frame.level.clamp(0.0, 1.0);
 
     // Semantic state accent interpolation (calm mineral -> jade -> amber / error).
@@ -343,12 +358,10 @@ class _DiapasonCorePainter extends CustomPainter {
       canvas.drawCircle(c, outerDialR, _ringPaint);
     }
 
-    const tickCount = 12;
-    for (var i = 0; i < tickCount; i++) {
-      final angle = i / tickCount * math.pi * 2 - math.pi / 2;
+    for (var i = 0; i < _tickCount; i++) {
       final isCardinal = i % 3 == 0;
       final inner = outerDialR - r * (isCardinal ? 0.048 : 0.025);
-      final dir = Offset(math.cos(angle), math.sin(angle));
+      final dir = _tickDirs[i];
       _tickPaint
         ..strokeWidth = math.max(1.0, (isCardinal ? 1.5 : 1.0) * unit)
         ..color = (isCardinal ? colors.inkSoft : colors.borderStrong)
@@ -364,7 +377,8 @@ class _DiapasonCorePainter extends CustomPainter {
       _fillPaint
         ..shader = null
         ..color = activeColor.withValues(
-          alpha: (colors.isDark ? 0.12 : 0.08) * activeMix * (0.55 + 0.45 * level),
+          alpha:
+              (colors.isDark ? 0.12 : 0.08) * activeMix * (0.55 + 0.45 * level),
         );
       canvas.drawCircle(c, haloR, _fillPaint);
     }
@@ -399,20 +413,21 @@ class _DiapasonCorePainter extends CustomPainter {
     // ------------------------------------------------------------------
     // 4. 36-bar radial harmonic collar (reacts directly to real PCM)
     // ------------------------------------------------------------------
-    const barCount = 36;
     final collarBase = r * 0.62;
     final maxBarLen = r * 0.21;
     final restingLen = r * 0.032;
     _barPaint.strokeWidth = math.max(2.0, 2.8 * unit);
 
-    for (var i = 0; i < barCount; i++) {
-      final angle = i / barCount * math.pi * 2 - math.pi / 2;
-      final dir = Offset(math.cos(angle), math.sin(angle));
+    for (var i = 0; i < _barCount; i++) {
+      final angle = _barAngles[i];
+      final dir = _barDirs[i];
 
       // Symmetric acoustic harmonic modulation.
       final sym = math.cos(angle * 3 - t * 2.4);
       final secondary = math.sin(angle * 5 + t * 1.6);
-      final listenShape = 0.42 + 0.58 * (0.5 + 0.5 * sym) * (0.65 + 0.35 * (0.5 + 0.5 * secondary));
+      final listenShape =
+          0.42 +
+          0.58 * (0.5 + 0.5 * sym) * (0.65 + 0.35 * (0.5 + 0.5 * secondary));
 
       // Smooth flowing wave envelope when Gemini speaks.
       final speakWave =
@@ -435,8 +450,12 @@ class _DiapasonCorePainter extends CustomPainter {
             listenTargetLen * listenMix +
             speakTargetLen * speakingMix +
             connectTargetLen * connectingMix;
-        final weight = (listenMix + speakingMix + connectingMix).clamp(0.001, 1.0);
-        dynamicLen = restingLen * (1 - activeMix) + (blend / weight) * activeMix;
+        final weight = (listenMix + speakingMix + connectingMix).clamp(
+          0.001,
+          1.0,
+        );
+        dynamicLen =
+            restingLen * (1 - activeMix) + (blend / weight) * activeMix;
       }
 
       final barAlpha = errorMix > 0.2
@@ -470,8 +489,16 @@ class _DiapasonCorePainter extends CustomPainter {
     coreFill = Color.lerp(coreFill, colors.errorSoft, errorMix)!;
 
     // Subtle directional lighting for sculptural depth (zero neon blur).
-    final topHighlight = Color.lerp(coreFill, Colors.white, colors.isDark ? 0.14 : 0.24)!;
-    final bottomShade = Color.lerp(coreFill, Colors.black, colors.isDark ? 0.22 : 0.10)!;
+    final topHighlight = Color.lerp(
+      coreFill,
+      Colors.white,
+      colors.isDark ? 0.14 : 0.24,
+    )!;
+    final bottomShade = Color.lerp(
+      coreFill,
+      Colors.black,
+      colors.isDark ? 0.22 : 0.10,
+    )!;
 
     _fillPaint.shader = LinearGradient(
       begin: Alignment.topLeft,
@@ -518,7 +545,10 @@ class _DiapasonCorePainter extends CustomPainter {
         final wave = math.sin(t * (speakingMix > 0.5 ? 5.4 : 4.2) + idx * 0.95);
         final dynamicBoost = 0.45 + 0.55 * (0.5 + 0.5 * wave);
         heightFactor =
-            0.55 + (0.45 + 0.85 * level) * dynamicBoost * math.max(listenMix, speakingMix);
+            0.55 +
+            (0.45 + 0.85 * level) *
+                dynamicBoost *
+                math.max(listenMix, speakingMix);
       } else if (connectingMix > 0.05) {
         final wave = 0.5 + 0.5 * math.sin(t * 3.8 - idx * 0.7);
         heightFactor = 0.65 + 0.45 * wave * connectingMix;

@@ -198,10 +198,7 @@ class _HeroContent extends StatelessWidget {
         SizedBox(height: compact ? AppSpace.md : AppSpace.xl),
         Text(
           geminiLiveModel,
-          style: AppText.mono.copyWith(
-            color: colors.accent,
-            fontSize: 12.5,
-          ),
+          style: AppText.mono.copyWith(color: colors.accent, fontSize: 12.5),
         ),
         SizedBox(height: compact ? AppSpace.xs : AppSpace.sm),
         Text.rich(

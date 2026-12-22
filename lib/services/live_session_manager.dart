@@ -486,16 +486,20 @@ class LiveSessionManager extends ChangeNotifier {
       return false;
     }
     if (settings_.transportMode == LiveTransportMode.webrtc) {
+      if (settings_.model == 'gemini-live-duplex-1') {
+        _setError(
+          'Le modèle gemini-live-duplex-1 ne prend pas en charge les '
+          'messages texte en cours de session.',
+        );
+        return false;
+      }
       unawaited(
         _webrtc
             .sendText(text)
             .then((ok) {
               if (!ok) {
                 _setError(
-                  settings_.model == 'gemini-live-duplex-1'
-                      ? 'Le modèle gemini-live-duplex-1 ne prend pas en charge les '
-                            'messages texte en cours de session.'
-                      : 'Impossible d’envoyer le message sur le DataChannel WebRTC.',
+                  'Impossible d’envoyer le message sur le DataChannel WebRTC.',
                 );
               }
             })
@@ -651,13 +655,13 @@ class LiveSessionManager extends ChangeNotifier {
 
   void _onSettingsChanged() {
     final nextTransport = settings_.transportMode;
+    var transportChanged = false;
     if (nextTransport != _lastTransportMode) {
       _lastTransportMode = nextTransport;
+      transportChanged = true;
       _diagnostics.setTransportMode(nextTransport);
       if (isConnected || isConnecting) {
         unawaited(stop());
-      } else {
-        notifyListeners();
       }
     }
 
@@ -678,7 +682,9 @@ class LiveSessionManager extends ChangeNotifier {
           }
         }
       }
-      notifyListeners();
+      if (!transportChanged || (!isConnected && !isConnecting)) {
+        notifyListeners();
+      }
       return;
     }
     final generation = ++_keyGeneration;

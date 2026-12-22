@@ -34,6 +34,22 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+
+            // Enable R8 code shrinking/optimization and unused resource removal.
+            // Plugin consumer ProGuard rules (e.g. flutter_webrtc) merge automatically.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+
+            // Guarantee release APKs contain exclusively ARM64 native libraries
+            // (including transitive AARs such as io.github.webrtc-sdk:android).
+            ndk {
+                abiFilters.clear()
+                abiFilters.add("arm64-v8a")
+            }
         }
     }
 }

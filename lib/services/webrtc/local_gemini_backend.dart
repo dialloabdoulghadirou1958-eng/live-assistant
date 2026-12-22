@@ -17,24 +17,51 @@ import 'gemini_token_service.dart';
 /// `flutter_secure_storage` or `--dart-define=GEMINI_DEV_API_KEY=...`). For
 /// public/multi-user distribution, swap to [RemoteGeminiBackend].
 class LocalGeminiBackend implements GeminiBackendClient {
-  LocalGeminiBackend({
-    required this._apiKeyProvider,
-    this._diagnostics,
+  factory LocalGeminiBackend({
+    required String? Function() apiKeyProvider,
+    GeminiDiagnostics? diagnostics,
     GeminiInteractionService? interactionService,
     GeminiTokenService? tokenService,
     http.Client? httpClient,
     Uri? baseUri,
-    this.webrtcBaseUrl =
+    String webrtcBaseUrl =
         'https://generativelanguage.googleapis.com/v1beta/interactions',
-    this.iceServers = GeminiSessionBootstrap.defaultIceServers,
-  }) : _interactionService =
-           interactionService ??
-           GeminiInteractionService(httpClient: httpClient, baseUri: baseUri),
-       _ownsInteractionService = interactionService == null,
-       _tokenService =
-           tokenService ??
-           GeminiTokenService(httpClient: httpClient, baseUri: baseUri),
-       _ownsTokenService = tokenService == null;
+    List<Map<String, dynamic>> iceServers =
+        GeminiSessionBootstrap.defaultIceServers,
+  }) {
+    final needsSharedClient =
+        httpClient == null &&
+        (interactionService == null || tokenService == null);
+    final sharedClient =
+        httpClient ?? (needsSharedClient ? http.Client() : null);
+    return LocalGeminiBackend._internal(
+      apiKeyProvider: apiKeyProvider,
+      diagnostics: diagnostics,
+      interactionService:
+          interactionService ??
+          GeminiInteractionService(httpClient: sharedClient, baseUri: baseUri),
+      ownsInteractionService: interactionService == null,
+      tokenService:
+          tokenService ??
+          GeminiTokenService(httpClient: sharedClient, baseUri: baseUri),
+      ownsTokenService: tokenService == null,
+      sharedHttpClient: needsSharedClient ? sharedClient : null,
+      webrtcBaseUrl: webrtcBaseUrl,
+      iceServers: iceServers,
+    );
+  }
+
+  LocalGeminiBackend._internal({
+    required this._apiKeyProvider,
+    this._diagnostics,
+    required this._interactionService,
+    required this._ownsInteractionService,
+    required this._tokenService,
+    required this._ownsTokenService,
+    this._sharedHttpClient,
+    required this.webrtcBaseUrl,
+    required this.iceServers,
+  });
 
   final String? Function() _apiKeyProvider;
   final GeminiDiagnostics? _diagnostics;
@@ -42,6 +69,7 @@ class LocalGeminiBackend implements GeminiBackendClient {
   final bool _ownsInteractionService;
   final GeminiTokenService _tokenService;
   final bool _ownsTokenService;
+  final http.Client? _sharedHttpClient;
   final String webrtcBaseUrl;
   final List<Map<String, dynamic>> iceServers;
 
@@ -205,5 +233,6 @@ class LocalGeminiBackend implements GeminiBackendClient {
     await stop();
     if (_ownsInteractionService) _interactionService.dispose();
     if (_ownsTokenService) _tokenService.dispose();
+    _sharedHttpClient?.close();
   }
 }

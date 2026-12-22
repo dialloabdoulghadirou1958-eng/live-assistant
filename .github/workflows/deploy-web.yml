@@ -42,7 +42,9 @@ jobs:
         run: flutter pub get
 
       - name: Build web
-        run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+        run: |
+          flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+          find build/web/canvaskit -name '*.js.symbols' -delete
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

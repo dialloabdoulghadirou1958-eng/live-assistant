@@ -13,17 +13,24 @@ import 'package:jumia/services/webrtc/remote_gemini_backend.dart';
 
 void main() {
   group('sanitizeSensitiveMessage', () {
-    test('redacts API keys, auth_tokens, query params, and bearer headers', () {
+    test('redacts API keys, auth_tokens, query params, and header values', () {
       const raw =
           'fail key=AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz '
           'https://example.com?auth_token=secret123&key=AIza123456789012345 '
-          'auth_tokens/abcdef0123456789 Bearer my-jwt-token';
+          'auth_tokens/abcdef0123456789 Bearer my-jwt-token '
+          'x-goog-api-key: header-secret-val';
       final cleaned = sanitizeSensitiveMessage(raw);
       expect(cleaned, isNot(contains('AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz')));
       expect(cleaned, isNot(contains('secret123')));
       expect(cleaned, isNot(contains('abcdef0123456789')));
       expect(cleaned, isNot(contains('my-jwt-token')));
-      expect(cleaned, contains('[REDACTED]'));
+      expect(cleaned, isNot(contains('header-secret-val')));
+      expect(cleaned, isNot(contains(r'$1')));
+      expect(cleaned, contains('?auth_token=[REDACTED]'));
+      expect(cleaned, contains('&key=[REDACTED]'));
+      expect(cleaned, contains('auth_tokens/[REDACTED]'));
+      expect(cleaned, contains('Bearer [REDACTED]'));
+      expect(cleaned, contains('x-goog-api-key: [REDACTED]'));
       expect(cleaned, contains('[KEY]'));
     });
 

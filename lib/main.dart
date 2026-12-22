@@ -1,4 +1,5 @@
-import 'package:flutter/services.dart' show DeviceOrientation, SystemChrome, SystemUiMode;
+import 'package:flutter/services.dart'
+    show DeviceOrientation, SystemChrome, SystemUiMode;
 import 'package:material_ui/material_ui.dart';
 
 import 'app/theme.dart';

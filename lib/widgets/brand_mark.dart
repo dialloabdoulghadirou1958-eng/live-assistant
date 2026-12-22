@@ -27,21 +27,19 @@ class BrandMark extends StatelessWidget {
 }
 
 class _DiapasonMarkPainter extends CustomPainter {
-  _DiapasonMarkPainter({
-    required this.ringColor,
-    required this.accentColor,
-  }) : _ringPaint = Paint()
-         ..style = PaintingStyle.stroke
-         ..strokeCap = StrokeCap.round
-         ..color = ringColor,
-       _barPaint = Paint()
-         ..style = PaintingStyle.stroke
-         ..strokeCap = StrokeCap.round
-         ..color = ringColor,
-       _accentBarPaint = Paint()
-         ..style = PaintingStyle.stroke
-         ..strokeCap = StrokeCap.round
-         ..color = accentColor;
+  _DiapasonMarkPainter({required this.ringColor, required this.accentColor})
+    : _ringPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..color = ringColor,
+      _barPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..color = ringColor,
+      _accentBarPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..color = accentColor;
 
   final Color ringColor;
   final Color accentColor;

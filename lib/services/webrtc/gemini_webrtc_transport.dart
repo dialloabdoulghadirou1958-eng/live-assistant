@@ -403,8 +403,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
         break;
       case 'interaction.completed':
         _diagnostics.setInteractionStatus(InteractionStatus.completed);
-        _isConnected = false;
-        notifyListeners();
+        unawaited(disconnect(revokeCurrentToken: false));
         break;
       case 'error':
         final err = event['error'];

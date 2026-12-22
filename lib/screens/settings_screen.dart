@@ -7,6 +7,7 @@ import '../models/transcript_entry.dart' show LiveSessionUiState;
 import '../services/live_session_manager.dart';
 import '../services/user_settings.dart';
 import '../services/webrtc/gemini_connection_state.dart';
+import '../services/webrtc/gemini_interaction_service.dart';
 import '../widgets/brand_mark.dart';
 import '../widgets/studio_button.dart';
 
@@ -225,6 +226,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   mode: settings.transportMode,
                   onChanged: (m) => settings.setTransportMode(m),
                 ),
+                if (settings.transportMode == LiveTransportMode.webrtc &&
+                    !GeminiInteractionService.allowedModels.contains(
+                      settings.model,
+                    )) ...[
+                  const SizedBox(height: AppSpace.sm),
+                  Text(
+                    'Le modèle ${settings.model} fonctionne uniquement en '
+                    'WebSocket. Choisissez gemini-live-1 ou '
+                    'gemini-live-duplex-1 pour WebRTC.',
+                    style: AppText.caption.copyWith(
+                      color: colors.error,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

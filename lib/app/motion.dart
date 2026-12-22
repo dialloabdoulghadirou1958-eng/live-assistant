@@ -62,7 +62,7 @@ class _StaggerEntranceState extends State<_StaggerEntrance>
     vsync: this,
     duration: _total,
   );
-  late final Animation<double> _curved;
+  late final CurvedAnimation _curved;
   late final Animation<Offset> _slide;
   bool _started = false;
 
@@ -94,6 +94,7 @@ class _StaggerEntranceState extends State<_StaggerEntrance>
 
   @override
   void dispose() {
+    _curved.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -136,9 +137,8 @@ class _DiapasonPageTransition extends PageTransitionsBuilder {
           end: Offset.zero,
         ).animate(curved),
         child: FadeTransition(
-          opacity: ReverseAnimation(secondary).drive(
-            Tween(begin: 0.9, end: 1.0),
-          ),
+          opacity: ReverseAnimation(secondary)
+              .drive(Tween(begin: 0.9, end: 1.0)),
           child: child,
         ),
       ),

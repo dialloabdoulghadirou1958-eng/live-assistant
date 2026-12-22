@@ -116,11 +116,7 @@ class _StatusLineState extends State<StatusLine>
                           height: active
                               ? 4.0 +
                                     9.0 *
-                                        (0.5 +
-                                            0.5 *
-                                                math.sin(
-                                                  wave + i * 1.35,
-                                                ))
+                                        (0.5 + 0.5 * math.sin(wave + i * 1.35))
                               : (i == 1 ? 10.0 : 5.5),
                           decoration: BoxDecoration(
                             color: glyphColor,

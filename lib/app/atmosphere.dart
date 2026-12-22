@@ -23,9 +23,7 @@ class StudioBackdrop extends StatelessWidget {
           center: const Alignment(0, -0.35),
           radius: 1.15,
           colors: [
-            colors.isDark
-                ? const Color(0xFF141618)
-                : const Color(0xFFFBFAF8),
+            colors.isDark ? const Color(0xFF141618) : const Color(0xFFFBFAF8),
             colors.background,
           ],
           stops: const [0.0, 1.0],
@@ -183,10 +181,7 @@ class _StudioIconButtonState extends State<StudioIconButton> {
         child: Material(
           color: (_hovered && enabled) ? hoverFill : baseFill,
           shape: CircleBorder(
-            side: BorderSide(
-              color: borderCol,
-              width: _focused ? 1.5 : 1.0,
-            ),
+            side: BorderSide(color: borderCol, width: _focused ? 1.5 : 1.0),
           ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(

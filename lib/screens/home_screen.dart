@@ -38,7 +38,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _textController = TextEditingController();
   Timer? _sessionTimer;
   DateTime? _sessionStartedAt;
-  Duration _elapsed = Duration.zero;
+  final _elapsed = ValueNotifier<Duration>(Duration.zero);
 
   LiveSessionManager get manager => widget.manager;
 
@@ -64,19 +64,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (manager.isConnected) {
       if (_sessionTimer == null) {
         _sessionStartedAt = DateTime.now();
-        _elapsed = Duration.zero;
+        _elapsed.value = Duration.zero;
         _sessionTimer = Timer.periodic(const Duration(seconds: 1), (_) {
           if (!mounted || _sessionStartedAt == null) return;
-          setState(() {
-            _elapsed = DateTime.now().difference(_sessionStartedAt!);
-          });
+          _elapsed.value = DateTime.now().difference(_sessionStartedAt!);
         });
       }
     } else if (_sessionTimer != null) {
       _sessionTimer?.cancel();
       _sessionTimer = null;
       _sessionStartedAt = null;
-      _elapsed = Duration.zero;
+      _elapsed.value = Duration.zero;
     }
   }
 
@@ -114,6 +112,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _sessionTimer?.cancel();
     manager.removeListener(_syncTimer);
     WidgetsBinding.instance.removeObserver(this);
+    _elapsed.dispose();
     _textController.dispose();
     super.dispose();
   }
@@ -168,7 +167,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                       key: const ValueKey('live-stage'),
                                       state: state,
                                       orbSize: liveOrb,
-                                      elapsed: connected ? _elapsed : null,
+                                      elapsedListenable: connected
+                                          ? _elapsed
+                                          : null,
                                       micAmplitude: manager.audio.micAmplitude,
                                       outputAmplitude:
                                           manager.audio.outputAmplitude,
@@ -321,14 +322,14 @@ class _LiveStage extends StatelessWidget {
     super.key,
     required this.state,
     required this.orbSize,
-    required this.elapsed,
+    required this.elapsedListenable,
     required this.micAmplitude,
     required this.outputAmplitude,
   });
 
   final LiveSessionUiState state;
   final double orbSize;
-  final Duration? elapsed;
+  final ValueListenable<Duration>? elapsedListenable;
   final ValueListenable<double> micAmplitude;
   final ValueListenable<double> outputAmplitude;
 
@@ -337,8 +338,10 @@ class _LiveStage extends StatelessWidget {
     final colors = AppColors.of(context);
     final hint = switch (state) {
       LiveSessionUiState.connecting => 'Ouverture de la liaison audio…',
-      LiveSessionUiState.listening => 'Parlez librement, vous pouvez interrompre',
-      LiveSessionUiState.modelSpeaking => 'Parlez à tout moment pour interrompre',
+      LiveSessionUiState.listening =>
+        'Parlez librement, vous pouvez interrompre',
+      LiveSessionUiState.modelSpeaking =>
+        'Parlez à tout moment pour interrompre',
       _ => '',
     };
 
@@ -356,14 +359,17 @@ class _LiveStage extends StatelessWidget {
             ),
             const SizedBox(height: AppSpace.xl),
             StatusLine(state: state),
-            if (elapsed != null) ...[
+            if (elapsedListenable != null) ...[
               const SizedBox(height: AppSpace.xs),
-              Text(
-                _formatDuration(elapsed!),
-                style: AppText.mono.copyWith(
-                  color: colors.inkMuted,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
+              ValueListenableBuilder<Duration>(
+                valueListenable: elapsedListenable!,
+                builder: (context, elapsed, _) => Text(
+                  _formatDuration(elapsed),
+                  style: AppText.mono.copyWith(
+                    color: colors.inkMuted,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
             ],
@@ -526,11 +532,7 @@ class _ErrorBanner extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Icon(
-                Icons.error_outline_rounded,
-                size: 18,
-                color: colors.error,
-              ),
+              Icon(Icons.error_outline_rounded, size: 18, color: colors.error),
               const SizedBox(width: AppSpace.sm),
               Expanded(
                 child: Padding(
@@ -703,11 +705,7 @@ class _BottomDock extends StatelessWidget {
         'Vérifiez votre clé ou le réseau',
         colors.error,
       ),
-      _ => (
-        'Touchez pour parler',
-        '$voice · Micro en direct',
-        colors.ink,
-      ),
+      _ => ('Touchez pour parler', '$voice · Micro en direct', colors.ink),
     };
 
     return ColoredBox(

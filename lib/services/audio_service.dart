@@ -142,9 +142,15 @@ class AudioService implements LiveAudioService {
 
   Future<void> _ensurePlaybackInitialized() {
     if (_soloudInitialized) return Future<void>.value();
-    return _soloudInit ??= SoLoud.instance.init().then((_) {
-      _soloudInitialized = true;
-    });
+    return _soloudInit ??= SoLoud.instance
+        .init()
+        .then((_) {
+          _soloudInitialized = true;
+        })
+        .catchError((Object error, StackTrace stackTrace) {
+          _soloudInit = null;
+          Error.throwWithStackTrace(error, stackTrace);
+        });
   }
 
   Future<void> _enqueuePlayback(Future<void> Function() operation) {

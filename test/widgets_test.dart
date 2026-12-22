@@ -243,10 +243,7 @@ void main() {
         _wrap(
           Scaffold(
             body: Center(
-              child: StudioButton(
-                label: 'Continuer',
-                onPressed: () => taps++,
-              ),
+              child: StudioButton(label: 'Continuer', onPressed: () => taps++),
             ),
           ),
         ),

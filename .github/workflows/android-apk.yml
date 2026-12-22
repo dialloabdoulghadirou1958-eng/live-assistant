@@ -33,15 +33,43 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build release APK
-        run: flutter build apk --release
+      - name: Build ARM64 release APK
+        run: |
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --obfuscate \
+            --split-debug-info=build/debug-symbols/android-arm64 \
+            --analyze-size
 
-      - name: Upload APK artifact
+      - name: Verify APK size and ARM64-only native libraries
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -f "$APK"
+          ls -lh "$APK"
+          echo "=== Native libraries inside APK ==="
+          LIBS="$(unzip -l "$APK" | awk '{print $4}' | grep '^lib/' || true)"
+          echo "$LIBS"
+          echo "$LIBS" | grep -q '^lib/arm64-v8a/' || (echo "ERROR: missing arm64-v8a native libs" && exit 1)
+          if echo "$LIBS" | grep -qE '^lib/(armeabi|armeabi-v7a|x86|x86_64)/'; then
+            echo "ERROR: unexpected non-ARM64 native libraries found in APK!"
+            exit 1
+          fi
+          echo "OK: APK contains exclusively arm64-v8a native libraries."
+
+      - name: Upload ARM64 APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: live-assistant-apk
+          name: live-assistant-arm64-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
+
+      - name: Upload obfuscation debug symbols (keep private)
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-assistant-arm64-debug-symbols
+          path: build/debug-symbols/android-arm64
+          retention-days: 30
+          if-no-files-found: warn
 
       - name: Publish GitHub Release (tags v*)
         if: startsWith(github.ref, 'refs/tags/v')

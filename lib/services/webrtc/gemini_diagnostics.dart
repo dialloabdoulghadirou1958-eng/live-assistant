@@ -26,6 +26,11 @@ class GeminiDiagnostics extends ChangeNotifier {
   int? _webrtcConnectMs;
   int? _timeToFirstAudioMs;
   final List<DiagnosticEvent> _recentErrors = [];
+  bool _disposed = false;
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
 
   GeminiDiagnosticsSnapshot get snapshot => GeminiDiagnosticsSnapshot(
     transportMode: _transportMode,
@@ -55,27 +60,27 @@ class GeminiDiagnostics extends ChangeNotifier {
   void setTransportMode(LiveTransportMode mode) {
     if (_transportMode == mode) return;
     _transportMode = mode;
-    notifyListeners();
+    _notify();
   }
 
   void setBackendKind(String label) {
     if (_backendKindLabel == label) return;
     _backendKindLabel = label;
-    notifyListeners();
+    _notify();
   }
 
   void setBackendStatus(BackendStatus status, {int? startMs}) {
     final changed = _backendStatus != status || startMs != null;
     _backendStatus = status;
     if (startMs != null) _backendStartMs = startMs;
-    if (changed) notifyListeners();
+    if (changed) _notify();
   }
 
   void setInteractionStatus(InteractionStatus status, {int? latencyMs}) {
     final changed = _interactionStatus != status || latencyMs != null;
     _interactionStatus = status;
     if (latencyMs != null) _interactionCreateMs = latencyMs;
-    if (changed) notifyListeners();
+    if (changed) _notify();
   }
 
   void setTokenStatus(
@@ -90,7 +95,7 @@ class GeminiDiagnostics extends ChangeNotifier {
       _tokenExpiresAt = null;
     }
     if (latencyMs != null) _tokenMintMs = latencyMs;
-    notifyListeners();
+    _notify();
   }
 
   void setWebRtcPhase(WebRtcConnectionPhase phase, {int? connectMs}) {
@@ -104,42 +109,42 @@ class GeminiDiagnostics extends ChangeNotifier {
         phase == WebRtcConnectionPhase.failed) {
       _sessionStartedAt = null;
     }
-    if (changed) notifyListeners();
+    if (changed) _notify();
   }
 
   void setIcePhase(IcePhase phase) {
     if (_icePhase == phase) return;
     _icePhase = phase;
-    notifyListeners();
+    _notify();
   }
 
   void setDataChannelPhase(DataChannelPhase phase) {
     if (_dataChannelPhase == phase) return;
     _dataChannelPhase = phase;
-    notifyListeners();
+    _notify();
   }
 
   void setMicTrackPhase(MediaTrackPhase phase) {
     if (_micTrackPhase == phase) return;
     _micTrackPhase = phase;
-    notifyListeners();
+    _notify();
   }
 
   void setRemoteAudioPhase(MediaTrackPhase phase) {
     if (_remoteAudioPhase == phase) return;
     _remoteAudioPhase = phase;
-    notifyListeners();
+    _notify();
   }
 
   void recordTimeToFirstAudio(int ms) {
     if (_timeToFirstAudioMs != null) return;
     _timeToFirstAudioMs = ms;
-    notifyListeners();
+    _notify();
   }
 
   void incrementReconnects() {
     _reconnectCount++;
-    notifyListeners();
+    _notify();
   }
 
   void recordError(String category, String message) {
@@ -155,7 +160,7 @@ class GeminiDiagnostics extends ChangeNotifier {
     while (_recentErrors.length > _maxRecentErrors) {
       _recentErrors.removeAt(0);
     }
-    notifyListeners();
+    _notify();
   }
 
   void resetSessionMetrics() {
@@ -173,12 +178,18 @@ class GeminiDiagnostics extends ChangeNotifier {
     _tokenMintMs = null;
     _webrtcConnectMs = null;
     _timeToFirstAudioMs = null;
-    notifyListeners();
+    _notify();
   }
 
   void clearErrors() {
     if (_recentErrors.isEmpty) return;
     _recentErrors.clear();
-    notifyListeners();
+    _notify();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 }

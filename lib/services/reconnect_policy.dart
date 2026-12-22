@@ -36,7 +36,8 @@ class JitteredReconnectPolicy extends GeminiLiveReconnectPolicy {
       return Duration(milliseconds: baseMs);
     }
     // Uniform value in [-jitterRatio, +jitterRatio].
-    final jitterFactor = 1.0 + ((_random.nextDouble() * 2.0) - 1.0) * jitterRatio;
+    final jitterFactor =
+        1.0 + ((_random.nextDouble() * 2.0) - 1.0) * jitterRatio;
     final jitteredMs = (baseMs * jitterFactor).round();
     final minMs = initialDelay.inMilliseconds;
     final maxMs = math.max(minMs, maxDelay.inMilliseconds);

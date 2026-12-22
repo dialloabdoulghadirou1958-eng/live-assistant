@@ -135,7 +135,10 @@ class RemoteGeminiBackend implements GeminiBackendClient {
       );
     }
 
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final decoded = _decodeJsonObject(
+      response.body,
+      errorMessage: 'Réponse backend distant invalide.',
+    );
     final id = (decoded['interaction_id'] as String?)?.trim() ?? '';
     final authToken = (decoded['auth_token'] as String?)?.trim() ?? '';
     if (id.isEmpty || authToken.isEmpty) {
@@ -191,16 +194,29 @@ class RemoteGeminiBackend implements GeminiBackendClient {
     final uri = baseUri.replace(
       path: '${baseUri.path.replaceAll(RegExp(r'/+$'), '')}/token',
     );
-    final response = await _httpClient
-        .post(
-          uri,
-          headers: await _headers(),
-          body: jsonEncode({
-            'interaction_id': interactionId,
-            'token_ttl_seconds': ttl.inSeconds,
-          }),
-        )
-        .timeout(timeout);
+    final http.Response response;
+    try {
+      response = await _httpClient
+          .post(
+            uri,
+            headers: await _headers(),
+            body: jsonEncode({
+              'interaction_id': interactionId,
+              'token_ttl_seconds': ttl.inSeconds,
+            }),
+          )
+          .timeout(timeout);
+    } on Exception catch (e) {
+      sw.stop();
+      _diagnostics?.setTokenStatus(
+        TokenStatus.error,
+        latencyMs: sw.elapsedMilliseconds,
+      );
+      throw GeminiBackendException(
+        'Backend distant inaccessible (${e.runtimeType}).',
+        code: 'REMOTE_BACKEND_ERROR',
+      );
+    }
     sw.stop();
     if (response.statusCode < 200 || response.statusCode >= 300) {
       _diagnostics?.setTokenStatus(
@@ -210,12 +226,19 @@ class RemoteGeminiBackend implements GeminiBackendClient {
       throw GeminiBackendException(
         'Échec renouvellement jeton backend distant (HTTP ${response.statusCode}).',
         statusCode: response.statusCode,
+        code: 'HTTP_${response.statusCode}',
       );
     }
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final decoded = _decodeJsonObject(
+      response.body,
+      errorMessage: 'Réponse de renouvellement invalide.',
+    );
     final authToken = (decoded['auth_token'] as String?)?.trim() ?? '';
     if (authToken.isEmpty) {
-      throw GeminiBackendException('Jeton absent dans la réponse distante.');
+      throw GeminiBackendException(
+        'Jeton absent dans la réponse distante.',
+        code: 'MISSING_AUTH_TOKEN',
+      );
     }
     final expiresAt =
         DateTime.tryParse((decoded['expire_time'] as String?) ?? '')?.toUtc() ??
@@ -256,6 +279,19 @@ class RemoteGeminiBackend implements GeminiBackendClient {
     } on Exception {
       return false;
     }
+  }
+
+  Map<String, dynamic> _decodeJsonObject(
+    String rawBody, {
+    required String errorMessage,
+  }) {
+    try {
+      final decoded = jsonDecode(rawBody);
+      if (decoded is Map<String, dynamic>) return decoded;
+    } on FormatException {
+      // Handled below with a sanitized exception.
+    }
+    throw GeminiBackendException(errorMessage, code: 'INVALID_REMOTE_RESPONSE');
   }
 
   @override

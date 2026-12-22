@@ -66,7 +66,7 @@ class GeminiTokenService {
 
     final uri = _baseUri.replace(
       path:
-          '${_baseUri.path.replaceAll(RegExp(r'/+$'), '')}/interactions/$safeId/auth_tokens',
+          '${_baseUri.path.replaceAll(RegExp(r'/+$'), '')}/interactions/${Uri.encodeComponent(safeId)}/auth_tokens',
     );
 
     http.Response response;
@@ -160,7 +160,7 @@ class GeminiTokenService {
 
     final uri = _baseUri.replace(
       path:
-          '${_baseUri.path.replaceAll(RegExp(r'/+$'), '')}/interactions/$safeId/auth_tokens/$segment',
+          '${_baseUri.path.replaceAll(RegExp(r'/+$'), '')}/interactions/${Uri.encodeComponent(safeId)}/auth_tokens/${Uri.encodeComponent(segment)}',
     );
 
     try {

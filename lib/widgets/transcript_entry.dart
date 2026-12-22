@@ -1,4 +1,5 @@
-import 'package:flutter/services.dart' show Clipboard, ClipboardData, HapticFeedback;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, HapticFeedback;
 import 'package:gemini_live/gemini_live.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -115,7 +116,7 @@ class _SlideFadeInState extends State<SlideFadeIn>
     duration: AppMotion.fast,
   );
 
-  late final Animation<double> _curved = CurvedAnimation(
+  late final CurvedAnimation _curved = CurvedAnimation(
     parent: _controller,
     curve: AppMotion.enter,
   );
@@ -141,6 +142,7 @@ class _SlideFadeInState extends State<SlideFadeIn>
 
   @override
   void dispose() {
+    _curved.dispose();
     _controller.dispose();
     super.dispose();
   }

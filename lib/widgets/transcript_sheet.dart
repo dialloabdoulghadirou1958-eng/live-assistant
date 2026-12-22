@@ -119,8 +119,15 @@ class TranscriptSheet extends StatelessWidget {
                         vertical: AppSpace.sm,
                       ),
                       itemCount: items.length,
-                      itemBuilder: (context, index) =>
-                          TranscriptEntry(item: items[index]),
+                      itemBuilder: (context, index) {
+                        final item = items[index];
+                        return TranscriptEntry(
+                          key: ValueKey(
+                            '$index-${item.role}-${item.timestamp.microsecondsSinceEpoch}',
+                          ),
+                          item: item,
+                        );
+                      },
                     ),
                   ),
               ],
