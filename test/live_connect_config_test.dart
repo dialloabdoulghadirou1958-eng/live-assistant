@@ -28,6 +28,8 @@ void main() {
       expect(params.model, 'gemini-3.8-live');
       expect(params.model, UserSettings.defaultModel);
       expect(params.config?.responseModalities, contains(Modality.AUDIO));
+      expect(params.sessionResumption, isNotNull);
+      expect(params.sessionResumption?.transparent, isTrue);
     });
 
     test('supports the legacy Gemini 4 Live model as a fallback', () async {
