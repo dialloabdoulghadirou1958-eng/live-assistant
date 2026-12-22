@@ -112,6 +112,25 @@ enverrait un format compressé privé au relais, qui le décompresserait en PCM
 avant l'envoi à Google. Ce projet conserve son architecture sans backend et
 n'ajoute donc pas ce relais.
 
+**Pourquoi pas Opus ?** Opus est un codec à pertes (même lorsqu'il est réglé
+pour une qualité vocale très élevée) : il ne garantit pas la conservation
+bit-à-bit des échantillons PCM. Il est donc incompatible avec l'exigence
+« strictement sans perte » de ce projet. Le transport WebRTC de la nouvelle
+Live Interactions API est une autre architecture ; l'exemple officiel Google
+est basé sur le SDK JavaScript dans un navigateur et des jetons éphémères
+créés côté serveur. Cette application Flutter native reste sur
+`BidiGenerateContent` tant qu'un transport mobile et la gestion sécurisée des
+jetons n'ont pas été intégrés et testés. Les modèles `gemini-live-1` et
+`gemini-live-duplex-1` du nouvel API ne sont donc pas proposés comme choix
+automatique dans cette version.
+
+Après épuisement de la politique de reconnexion, le gestionnaire attend une
+courte fenêtre de stabilisation, vérifie que la session est toujours
+déconnectée, puis ferme le flux micro, arrête la lecture et affiche une erreur
+récupérable. Les compteurs de latence et de reconnexion restent accessibles
+dans le gestionnaire pour les tests et le diagnostic ; les performances réelles
+doivent toujours être mesurées sur un appareil et un réseau mobiles.
+
 La reprise de session implique aussi une conservation temporaire du contexte
 par Google. La documentation Google indique une durée de conservation pouvant
 aller jusqu'à 24 heures. Cette option n'est pas compatible avec une exigence
