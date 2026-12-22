@@ -6,6 +6,7 @@ import 'package:gemini_live/gemini_live.dart';
 import '../models/transcript_entry.dart';
 import 'live_audio_service.dart';
 import 'live_connect_config.dart';
+import 'live_websocket_connector.dart';
 import 'user_settings.dart';
 
 /// Owns the live session lifecycle: connection, mic streaming, playback,
@@ -33,7 +34,7 @@ class LiveSessionManager extends ChangeNotifier {
   final UserSettings settings_;
   final LiveAudioService audio_;
 
-  GoogleGenAI? _client;
+  LiveService? _client;
   GeminiLiveSessionController? _controller;
   String? _clientApiKey;
   int _keyGeneration = 0;
@@ -377,10 +378,13 @@ class LiveSessionManager extends ChangeNotifier {
 
   void _rebuildClient(String apiKey) {
     _teardownClient();
-    _client = GoogleGenAI(apiKey: apiKey);
+    _client = LiveService(
+      apiKey: apiKey,
+      connector: connectLiveWebSocket,
+    );
     _clientApiKey = apiKey;
     _controller = GeminiLiveSessionController(
-      liveService: _client!.live,
+      liveService: _client!,
       connectionMetrics: GeminiConnectionMetricsTracker(),
       reconnectPolicy: const GeminiLiveReconnectPolicy(
         // More patient than the default for cellular networks that briefly
@@ -402,7 +406,7 @@ class LiveSessionManager extends ChangeNotifier {
     _controller?.removeListener(_onControllerChanged);
     _controller?.dispose();
     _controller = null;
-    _client?.close();
+    // GeminiLiveSessionController.dispose() closes its active LiveSession.
     _client = null;
     _clientApiKey = null;
     _wasInterrupted = false;
