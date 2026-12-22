@@ -8,6 +8,12 @@ import 'live_audio_service.dart';
 import 'live_connect_config.dart';
 import 'reconnect_policy.dart';
 import 'user_settings.dart';
+import 'webrtc/gemini_backend_client.dart';
+import 'webrtc/gemini_connection_state.dart';
+import 'webrtc/gemini_diagnostics.dart';
+import 'webrtc/gemini_webrtc_transport.dart';
+import 'webrtc/local_gemini_backend.dart';
+import 'webrtc/remote_gemini_backend.dart';
 
 /// Owns the live session lifecycle: connection, mic streaming, playback,
 /// barge-in, auto-reconnect, errors and cleanup.
@@ -23,28 +29,78 @@ class LiveSessionManager extends ChangeNotifier {
     required UserSettings settings,
     required LiveAudioService audio,
     GeminiLiveReconnectPolicy? reconnectPolicy,
+    GeminiBackendClient? backendClient,
+    GeminiWebRTCTransport? webrtcTransport,
+    GeminiDiagnostics? diagnostics,
   }) : settings_ = settings,
        audio_ = audio,
        _reconnectPolicy = reconnectPolicy ?? JitteredReconnectPolicy(),
-       _lastSystemInstruction = settings.systemInstruction {
+       _diagnostics = diagnostics ?? GeminiDiagnostics(),
+       _lastSystemInstruction = settings.systemInstruction,
+       _lastTransportMode = settings.transportMode {
+    _backend = backendClient ?? _buildDefaultBackend(settings, _diagnostics);
+    _ownsBackend = backendClient == null;
+    _webrtc =
+        webrtcTransport ??
+        GeminiWebRTCTransport(
+          backend: _backend,
+          diagnostics: _diagnostics,
+          reconnectPolicy: _reconnectPolicy is JitteredReconnectPolicy
+              ? _reconnectPolicy
+              : JitteredReconnectPolicy(),
+          onFatalError: _onWebRtcFatalError,
+        );
+    _ownsWebRtc = webrtcTransport == null;
+    _diagnostics.setTransportMode(settings.transportMode);
+    _diagnostics.setBackendKind(_backend.backendKindLabel);
+    _webrtc.addListener(_onWebRtcChanged);
     settings_.addListener(_onSettingsChanged);
+  }
+
+  static GeminiBackendClient _buildDefaultBackend(
+    UserSettings settings,
+    GeminiDiagnostics diagnostics,
+  ) {
+    final remote = UserSettings.remoteBackendUrlFromEnvironment.trim();
+    if (remote.isNotEmpty) {
+      return RemoteGeminiBackend(
+        baseUri: Uri.parse(remote),
+        diagnostics: diagnostics,
+      );
+    }
+    return LocalGeminiBackend(
+      apiKeyProvider: () => settings.effectiveApiKey,
+      diagnostics: diagnostics,
+    );
   }
 
   /// Default voice chat model, per Google's Live API documentation. The
   /// effective model of a session is [model], driven by user settings.
   static const defaultModel = geminiLiveModel;
 
-  /// Human-readable transport identifier (for diagnostics UI only).
+  /// Human-readable WebSocket transport identifier (kept for compatibility).
   static const transportLabel = 'WebSocket · BidiGenerateContent';
+
+  /// Human-readable label matching the currently selected transport mode.
+  String get activeTransportLabel =>
+      settings_.transportMode == LiveTransportMode.webrtc
+      ? 'WebRTC · Live Interactions (v1beta)'
+      : transportLabel;
 
   final UserSettings settings_;
   final LiveAudioService audio_;
   final GeminiLiveReconnectPolicy _reconnectPolicy;
+  final GeminiDiagnostics _diagnostics;
+  late final GeminiBackendClient _backend;
+  late final bool _ownsBackend;
+  late final GeminiWebRTCTransport _webrtc;
+  late final bool _ownsWebRtc;
 
   GoogleGenAI? _client;
   GeminiLiveSessionController? _controller;
   String? _clientApiKey;
   String _lastSystemInstruction;
+  LiveTransportMode _lastTransportMode;
   int _keyGeneration = 0;
   int _sessionGeneration = 0;
   bool _isStarting = false;
@@ -70,24 +126,45 @@ class LiveSessionManager extends ChangeNotifier {
   bool get isConnecting => _uiState == LiveSessionUiState.connecting;
   bool get isModelSpeaking => _controller?.isModelSpeaking ?? false;
 
-  /// Whether the controller is currently running an automatic reconnect cycle.
-  bool get isReconnecting => _controller?.isReconnecting ?? false;
+  /// Whether the controller or WebRTC transport is currently reconnecting.
+  bool get isReconnecting => settings_.transportMode == LiveTransportMode.webrtc
+      ? _webrtc.isReconnecting
+      : (_controller?.isReconnecting ?? false);
 
   /// Current 1-based reconnect attempt while [isReconnecting] is true (0 idle).
-  int get reconnectAttempt => _controller?.reconnectAttempt ?? 0;
+  int get reconnectAttempt =>
+      settings_.transportMode == LiveTransportMode.webrtc
+      ? _webrtc.reconnectAttempt
+      : (_controller?.reconnectAttempt ?? 0);
 
   /// Maximum automatic reconnect attempts before surfacing a terminal error.
   int get maxReconnectAttempts => _reconnectPolicy.maxAttempts;
 
-  /// Whether the server has supplied a session resumption handle.
-  bool get isSessionResumable => _controller?.isSessionResumable ?? false;
+  /// Whether the server has supplied a session resumption handle (WebSocket).
+  bool get isSessionResumable =>
+      settings_.transportMode == LiveTransportMode.websocket &&
+      (_controller?.isSessionResumable ?? false);
 
   /// Whether a server `GoAway` notice was received for the active session.
-  bool get hasGoAwayNotice => _controller?.lastGoAway != null;
+  bool get hasGoAwayNotice =>
+      settings_.transportMode == LiveTransportMode.websocket &&
+      _controller?.lastGoAway != null;
 
-  /// Quantitative non-sensitive connection/latency metrics (no keys, no text).
+  /// Quantitative non-sensitive connection/latency metrics (WebSocket).
   GeminiConnectionMetricsTracker? get connectionMetrics =>
       _controller?.connectionMetrics;
+
+  /// Active transport mode (`webrtc` or `websocket`).
+  LiveTransportMode get transportMode => settings_.transportMode;
+
+  /// Observable non-sensitive diagnostics for backend + WebRTC + audio.
+  GeminiDiagnostics get diagnostics => _diagnostics;
+
+  /// Immutable snapshot of current non-sensitive diagnostics.
+  GeminiDiagnosticsSnapshot get diagnosticsSnapshot => _diagnostics.snapshot;
+
+  /// Speakerphone state for WebRTC sessions.
+  bool get speakerphoneOn => _webrtc.speakerphoneOn;
 
   /// Live model used by the next connection (user-selectable).
   String get model => settings_.model;
@@ -102,10 +179,11 @@ class LiveSessionManager extends ChangeNotifier {
   @visibleForTesting
   GeminiLiveSessionController? get controllerForTest => _controller;
 
-  /// Chronological transcript straight from the package controller
-  /// (user audio turns, user text turns, model output transcription).
+  /// Chronological transcript from the active transport.
   List<LiveTranscriptItem> get transcripts =>
-      _controller?.transcripts ?? const [];
+      settings_.transportMode == LiveTransportMode.webrtc
+      ? _webrtc.transcripts
+      : (_controller?.transcripts ?? const []);
 
   LiveAudioService get audio => audio_;
 
@@ -118,6 +196,9 @@ class LiveSessionManager extends ChangeNotifier {
   /// handshake so the permission dialog is not racing the connection.
   Future<String?> start() async {
     if (isConnected || isConnecting || _isStarting) return null;
+    if (settings_.transportMode == LiveTransportMode.webrtc) {
+      return _startWebRtc();
+    }
     final apiKey = _normalizedKey(settings_.apiKey);
     if (apiKey == null) {
       const msg = 'Aucune clé API configurée. Ouvrez les paramètres.';
@@ -130,6 +211,7 @@ class LiveSessionManager extends ChangeNotifier {
     _isStarting = true;
     _isStopping = false;
     _wasReconnecting = false;
+    _diagnostics.setTransportMode(LiveTransportMode.websocket);
 
     try {
       if (_clientApiKey != apiKey || _controller == null) {
@@ -220,7 +302,8 @@ class LiveSessionManager extends ChangeNotifier {
       } catch (e) {
         if (generation != _sessionGeneration || _isStopping) return null;
         debugPrint('Connect failed (${e.runtimeType})');
-        const netMsg = 'Connexion impossible. Vérifiez la clé API et le réseau.';
+        const netMsg =
+            'Connexion impossible. Vérifiez la clé API et le réseau.';
         _setError(netMsg);
         _setUiState(LiveSessionUiState.error);
         return netMsg;
@@ -290,6 +373,66 @@ class LiveSessionManager extends ChangeNotifier {
     }
   }
 
+  Future<String?> _startWebRtc() async {
+    if (!settings_.hasRemoteBackend &&
+        _normalizedKey(settings_.effectiveApiKey) == null) {
+      const msg = 'Aucune clé API configurée. Ouvrez les paramètres.';
+      _setError(msg);
+      _setUiState(LiveSessionUiState.error);
+      return msg;
+    }
+
+    final generation = ++_sessionGeneration;
+    _isStarting = true;
+    _isStopping = false;
+    _wasReconnecting = false;
+    _diagnostics.setTransportMode(LiveTransportMode.webrtc);
+
+    try {
+      _setError(null);
+      _setUiState(LiveSessionUiState.connecting);
+
+      final micGranted = await audio_.ensureMicPermission();
+      if (generation != _sessionGeneration || _isStopping) return null;
+      if (!micGranted) {
+        const msg = 'Permission micro refusée. Activez-la dans les réglages.';
+        _diagnostics.setMicTrackPhase(MediaTrackPhase.error);
+        _diagnostics.recordError('mic', msg);
+        _setError(msg);
+        _setUiState(LiveSessionUiState.error);
+        return msg;
+      }
+
+      final request = GeminiSessionRequest(
+        model: settings_.model,
+        systemInstruction: settings_.systemInstruction,
+        voice: settings_.voice,
+        languageCode: settings_.language,
+        store: false,
+      );
+
+      final error = await _webrtc.connect(request);
+      if (generation != _sessionGeneration || _isStopping) {
+        await _webrtc.disconnect();
+        return null;
+      }
+      if (error != null) {
+        _setError(error);
+        _setUiState(LiveSessionUiState.error);
+        return error;
+      }
+      _setUiState(LiveSessionUiState.listening);
+      return null;
+    } finally {
+      if (generation == _sessionGeneration) {
+        _isStarting = false;
+      }
+    }
+  }
+
+  Future<void> setSpeakerphoneOn(bool enabled) =>
+      _webrtc.setSpeakerphoneOn(enabled);
+
   Future<void> _stopAudioQuietly() async {
     await _incomingAudioSub?.cancel();
     _incomingAudioSub = null;
@@ -297,8 +440,8 @@ class LiveSessionManager extends ChangeNotifier {
     await audio_.stopPlayback();
   }
 
-  /// Stops everything: invalidates in-flight starts, stops mic and playback,
-  /// then closes the WebSocket session.
+  /// Stops everything: invalidates in-flight starts, closes WebRTC (if open),
+  /// stops mic and playback, then closes the WebSocket session.
   Future<void> stop() async {
     _sessionGeneration++;
     _isStarting = false;
@@ -308,6 +451,11 @@ class LiveSessionManager extends ChangeNotifier {
     _incomingAudioSub = null;
     await audio_.stopMic();
     await audio_.stopPlayback();
+    try {
+      await _webrtc.disconnect();
+    } catch (_) {
+      // WebRTC already closed.
+    }
     try {
       _controller?.stopUserSpeaking();
       await _controller?.disconnect();
@@ -331,8 +479,34 @@ class LiveSessionManager extends ChangeNotifier {
   bool sendText(String message) {
     final text = message.trim();
     if (text.isEmpty) return false;
+    if (!isConnected) {
+      _setError(
+        'La session est coupée : lancez la conversation avant d’écrire.',
+      );
+      return false;
+    }
+    if (settings_.transportMode == LiveTransportMode.webrtc) {
+      unawaited(
+        _webrtc
+            .sendText(text)
+            .then((ok) {
+              if (!ok) {
+                _setError(
+                  settings_.model == 'gemini-live-duplex-1'
+                      ? 'Le modèle gemini-live-duplex-1 ne prend pas en charge les '
+                            'messages texte en cours de session.'
+                      : 'Impossible d’envoyer le message sur le DataChannel WebRTC.',
+                );
+              }
+            })
+            .catchError((Object e) {
+              _setError("Échec de l'envoi (${e.runtimeType}).");
+            }),
+      );
+      return true;
+    }
     final controller = _controller;
-    if (!isConnected || controller == null) {
+    if (controller == null) {
       _setError(
         'La session est coupée : lancez la conversation avant d’écrire.',
       );
@@ -453,14 +627,50 @@ class LiveSessionManager extends ChangeNotifier {
     _lastSignature = null;
   }
 
+  void _onWebRtcChanged() {
+    if (settings_.transportMode != LiveTransportMode.webrtc || _isStopping) {
+      return;
+    }
+    if (_webrtc.isConnected && _uiState == LiveSessionUiState.connecting) {
+      _setUiState(LiveSessionUiState.listening);
+    } else if (!_webrtc.isConnected &&
+        !_webrtc.isReconnecting &&
+        (_uiState == LiveSessionUiState.listening ||
+            _uiState == LiveSessionUiState.modelSpeaking)) {
+      _setUiState(LiveSessionUiState.disconnected);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  void _onWebRtcFatalError(String message) {
+    if (_isStopping) return;
+    _setError(message);
+    _setUiState(LiveSessionUiState.error);
+  }
+
   void _onSettingsChanged() {
+    final nextTransport = settings_.transportMode;
+    if (nextTransport != _lastTransportMode) {
+      _lastTransportMode = nextTransport;
+      _diagnostics.setTransportMode(nextTransport);
+      if (isConnected || isConnecting) {
+        unawaited(stop());
+      } else {
+        notifyListeners();
+      }
+    }
+
     final key = _normalizedKey(settings_.apiKey);
     if (key == _clientApiKey) {
       final nextInstruction = settings_.systemInstruction;
       if (nextInstruction != _lastSystemInstruction) {
         _lastSystemInstruction = nextInstruction;
         final controller = _controller;
-        if (isConnected && controller != null && controller.isConnected) {
+        if (settings_.transportMode == LiveTransportMode.websocket &&
+            isConnected &&
+            controller != null &&
+            controller.isConnected) {
           try {
             controller.sendContextUpdate(systemInstruction: nextInstruction);
           } catch (e) {
@@ -517,7 +727,15 @@ class LiveSessionManager extends ChangeNotifier {
     _isStarting = false;
     _isStopping = true;
     settings_.removeListener(_onSettingsChanged);
+    _webrtc.removeListener(_onWebRtcChanged);
+    if (_ownsWebRtc) {
+      _webrtc.dispose();
+    }
+    if (_ownsBackend) {
+      unawaited(_backend.dispose());
+    }
     _teardownClient();
+    _diagnostics.dispose();
     super.dispose();
   }
 }

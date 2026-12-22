@@ -6,6 +6,7 @@ import '../app/theme.dart';
 import '../models/transcript_entry.dart' show LiveSessionUiState;
 import '../services/live_session_manager.dart';
 import '../services/user_settings.dart';
+import '../services/webrtc/gemini_connection_state.dart';
 import '../widgets/brand_mark.dart';
 import '../widgets/studio_button.dart';
 
@@ -200,6 +201,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 selected: settings.model,
                 onSelect: (v) async => settings.setModel(v),
               ),
+            ),
+          ),
+          const HairlineDivider(indent: AppSpace.lg, endIndent: AppSpace.lg),
+          Padding(
+            padding: const EdgeInsets.all(AppSpace.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Transport temps réel',
+                  style: AppText.title.copyWith(color: colors.ink),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  settings.transportMode == LiveTransportMode.webrtc
+                      ? 'WebRTC natif (Live Interactions v1beta + jeton temporaire).'
+                      : 'WebSocket direct (BidiGenerateContent, repli compatible).',
+                  style: AppText.bodySmall.copyWith(color: colors.inkSoft),
+                ),
+                const SizedBox(height: AppSpace.md),
+                _TransportSelector(
+                  mode: settings.transportMode,
+                  onChanged: (m) => settings.setTransportMode(m),
+                ),
+              ],
             ),
           ),
           const HairlineDivider(indent: AppSpace.lg, endIndent: AppSpace.lg),
@@ -416,8 +442,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildDiagnosticsGroup(AppColors colors, LiveSessionManager manager) {
     return ListenableBuilder(
-      listenable: manager,
+      listenable: Listenable.merge([manager, manager.diagnostics]),
       builder: (context, _) {
+        final diag = manager.diagnosticsSnapshot;
+        final isWebRtc = manager.transportMode == LiveTransportMode.webrtc;
         final metrics = manager.connectionMetrics;
         final stateLabel = manager.isReconnecting
             ? 'Reconnexion (${manager.reconnectAttempt}/${manager.maxReconnectAttempts})'
@@ -428,15 +456,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 LiveSessionUiState.modelSpeaking => 'Connectée · réponse',
                 LiveSessionUiState.error => 'Erreur de session',
               };
+
+        final backendLabel = switch (diag.backendStatus) {
+          BackendStatus.stopped => 'Arrêté',
+          BackendStatus.starting => 'Démarrage…',
+          BackendStatus.ready => 'Prêt',
+          BackendStatus.error => 'Erreur',
+        };
+        final interactionLabel = switch (diag.interactionStatus) {
+          InteractionStatus.idle => 'Inactive',
+          InteractionStatus.creating => 'Création…',
+          InteractionStatus.active => 'Active (store: false)',
+          InteractionStatus.completed => 'Terminée',
+          InteractionStatus.error => 'Erreur',
+        };
+        final tokenLabel = switch (diag.tokenStatus) {
+          TokenStatus.none => 'Absent',
+          TokenStatus.minting => 'Émission…',
+          TokenStatus.valid => _formatTokenExpiry(diag.tokenExpiresAt),
+          TokenStatus.expired => 'Expiré',
+          TokenStatus.revoked => 'Révoqué',
+          TokenStatus.error => 'Erreur',
+        };
+        final webrtcLabel = switch (diag.webrtcPhase) {
+          WebRtcConnectionPhase.idle => 'Inactive',
+          WebRtcConnectionPhase.initializing => 'Initialisation',
+          WebRtcConnectionPhase.creatingOffer => 'Offre SDP',
+          WebRtcConnectionPhase.exchangingSdp => 'Échange SDP',
+          WebRtcConnectionPhase.connecting => 'Connexion',
+          WebRtcConnectionPhase.connected => 'Connectée',
+          WebRtcConnectionPhase.reconnecting => 'Reconnexion',
+          WebRtcConnectionPhase.closing => 'Fermeture',
+          WebRtcConnectionPhase.closed => 'Fermée',
+          WebRtcConnectionPhase.failed => 'Échec',
+        };
+        final iceLabel = switch (diag.icePhase) {
+          IcePhase.idle => '—',
+          IcePhase.newState => 'new',
+          IcePhase.checking => 'checking',
+          IcePhase.connected => 'connected',
+          IcePhase.completed => 'completed',
+          IcePhase.disconnected => 'disconnected',
+          IcePhase.failed => 'failed',
+          IcePhase.closed => 'closed',
+        };
+        final dcLabel = switch (diag.dataChannelPhase) {
+          DataChannelPhase.idle => '—',
+          DataChannelPhase.connecting => 'connecting',
+          DataChannelPhase.open => 'open',
+          DataChannelPhase.closing => 'closing',
+          DataChannelPhase.closed => 'closed',
+        };
+        String trackLabel(MediaTrackPhase phase) => switch (phase) {
+          MediaTrackPhase.inactive => 'Inactive',
+          MediaTrackPhase.requesting => 'Demande…',
+          MediaTrackPhase.active => 'Active',
+          MediaTrackPhase.muted => 'Coupée',
+          MediaTrackPhase.ended => 'Terminée',
+          MediaTrackPhase.error => 'Erreur',
+        };
+        final durationSec = diag.sessionDuration.inSeconds;
+        final durationLabel =
+            '${(durationSec ~/ 60).toString().padLeft(2, '0')}:'
+            '${(durationSec % 60).toString().padLeft(2, '0')}';
+
         final setupMs = metrics?.lastSetupLatencyMs;
-        final ttfaMs = metrics?.lastTtfaMs;
-        final reconnects = metrics == null
-            ? '0 / 0'
-            : '${metrics.reconnectSuccesses} / ${metrics.reconnectAttempts}';
+        final ttfaMs = isWebRtc
+            ? diag.timeToFirstAudioMs
+            : metrics?.lastTtfaMs?.round();
+        final reconnects = isWebRtc
+            ? '${diag.reconnectCount}'
+            : (metrics == null
+                  ? '0 / 0'
+                  : '${metrics.reconnectSuccesses} / ${metrics.reconnectAttempts}');
         final stability = metrics == null
             ? '—'
             : '${metrics.stabilityScore.toStringAsFixed(0)} / 100';
-        final errors = metrics?.connectFailures ?? 0;
 
         return StudioSurface(
           padding: const EdgeInsets.symmetric(
@@ -446,37 +541,117 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _DiagnosticRow('Transport', LiveSessionManager.transportLabel),
+              _DiagnosticRow('Transport', manager.activeTransportLabel),
               const HairlineDivider(),
               _DiagnosticRow('État', stateLabel),
               const HairlineDivider(),
               _DiagnosticRow(
-                'Reprise de session',
-                manager.isSessionResumable ? 'Handle disponible' : 'En attente',
+                'Backend',
+                '${diag.backendKindLabel} · $backendLabel',
               ),
-              const HairlineDivider(),
-              _DiagnosticRow(
-                'Temps de connexion',
-                setupMs == null ? '—' : '${setupMs.round()} ms',
-                numeric: true,
-              ),
+              if (isWebRtc) ...[
+                const HairlineDivider(),
+                _DiagnosticRow('Interaction', interactionLabel),
+                const HairlineDivider(),
+                _DiagnosticRow('Jeton temporaire', tokenLabel),
+                const HairlineDivider(),
+                _DiagnosticRow('WebRTC', webrtcLabel),
+                const HairlineDivider(),
+                _DiagnosticRow('ICE', iceLabel, numeric: true),
+                const HairlineDivider(),
+                _DiagnosticRow('DataChannel events', dcLabel, numeric: true),
+                const HairlineDivider(),
+                _DiagnosticRow('Piste micro', trackLabel(diag.micTrackPhase)),
+                const HairlineDivider(),
+                _DiagnosticRow(
+                  'Audio distant',
+                  trackLabel(diag.remoteAudioPhase),
+                ),
+                const HairlineDivider(),
+                _DiagnosticRow('Durée session', durationLabel, numeric: true),
+                if (diag.backendStartMs != null) ...[
+                  const HairlineDivider(),
+                  _DiagnosticRow(
+                    'Démarrage backend',
+                    '${diag.backendStartMs} ms',
+                    numeric: true,
+                  ),
+                ],
+                if (diag.interactionCreateMs != null) ...[
+                  const HairlineDivider(),
+                  _DiagnosticRow(
+                    'Temps interaction',
+                    '${diag.interactionCreateMs} ms',
+                    numeric: true,
+                  ),
+                ],
+                if (diag.tokenMintMs != null) ...[
+                  const HairlineDivider(),
+                  _DiagnosticRow(
+                    'Temps jeton',
+                    '${diag.tokenMintMs} ms',
+                    numeric: true,
+                  ),
+                ],
+                if (diag.webrtcConnectMs != null) ...[
+                  const HairlineDivider(),
+                  _DiagnosticRow(
+                    'Établissement WebRTC',
+                    '${diag.webrtcConnectMs} ms',
+                    numeric: true,
+                  ),
+                ],
+              ] else ...[
+                const HairlineDivider(),
+                _DiagnosticRow(
+                  'Reprise de session',
+                  manager.isSessionResumable
+                      ? 'Handle disponible'
+                      : 'En attente',
+                ),
+                const HairlineDivider(),
+                _DiagnosticRow(
+                  'Temps de connexion',
+                  setupMs == null ? '—' : '${setupMs.round()} ms',
+                  numeric: true,
+                ),
+                const HairlineDivider(),
+                _DiagnosticRow('Stabilité', stability, numeric: true),
+              ],
               const HairlineDivider(),
               _DiagnosticRow(
                 'Premier audio (TTFA)',
-                ttfaMs == null ? '—' : '${ttfaMs.round()} ms',
+                ttfaMs == null ? '—' : '$ttfaMs ms',
                 numeric: true,
               ),
               const HairlineDivider(),
               _DiagnosticRow('Reconnexions', reconnects, numeric: true),
-              const HairlineDivider(),
-              _DiagnosticRow('Échecs connexion', '$errors', numeric: true),
-              const HairlineDivider(),
-              _DiagnosticRow('Stabilité', stability, numeric: true),
+              if (diag.lastError != null) ...[
+                const HairlineDivider(),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpace.md),
+                  child: Text(
+                    'Dernière erreur : ${diag.lastError}',
+                    style: AppText.caption.copyWith(
+                      color: colors.error,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         );
       },
     );
+  }
+
+  String _formatTokenExpiry(DateTime? expiresAt) {
+    if (expiresAt == null) return 'Valide';
+    final remaining = expiresAt.difference(DateTime.now().toUtc());
+    if (remaining.isNegative) return 'Expiré';
+    final mins = remaining.inMinutes;
+    return mins > 0 ? 'Valide · $mins min' : 'Valide · <1 min';
   }
 
   // ---------------------------------------------------------------------
@@ -958,6 +1133,78 @@ class _ThemeSegment extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _TransportSelector extends StatelessWidget {
+  const _TransportSelector({required this.mode, required this.onChanged});
+
+  final LiveTransportMode mode;
+  final ValueChanged<LiveTransportMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: colors.surfaceRaised,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      child: Row(
+        children: [
+          for (final m in LiveTransportMode.values)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: m == mode,
+                label: m == LiveTransportMode.webrtc
+                    ? 'Transport WebRTC v1beta'
+                    : 'Transport WebSocket',
+                excludeSemantics: true,
+                onTap: () => onChanged(m),
+                child: AnimatedContainer(
+                  duration: reduced ? Duration.zero : AppMotion.micro,
+                  curve: AppMotion.emphasized,
+                  constraints: const BoxConstraints(minHeight: 48),
+                  decoration: BoxDecoration(
+                    color: m == mode ? colors.surface : Colors.transparent,
+                    borderRadius: BorderRadius.circular(AppRadius.sm + 1),
+                    border: Border.all(
+                      color: m == mode ? colors.border : Colors.transparent,
+                    ),
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    borderRadius: BorderRadius.circular(AppRadius.sm + 1),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => onChanged(m),
+                      child: Center(
+                        child: Text(
+                          m == LiveTransportMode.webrtc
+                              ? 'WebRTC (v1beta)'
+                              : 'WebSocket',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.label.copyWith(
+                            color: m == mode ? colors.ink : colors.inkSoft,
+                            fontSize: 12.5,
+                            fontWeight: m == mode
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

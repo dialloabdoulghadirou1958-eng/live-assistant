@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
 import 'secure_store.dart';
+import 'webrtc/gemini_connection_state.dart' show LiveTransportMode;
 
 /// Non-sensitive user preferences (voice, language, theme, system
 /// instruction). Kept separate from the API key, which lives in
@@ -19,6 +20,19 @@ class UserSettings extends ChangeNotifier {
   static const _themeModeKey = 'app_theme_mode';
   static const _systemInstructionKey = 'gemini_system_instruction';
   static const _modelKey = 'gemini_live_model';
+  static const _transportModeKey = 'gemini_transport_mode';
+
+  /// Optional development-only API key supplied externally via
+  /// `--dart-define=GEMINI_DEV_API_KEY=...` (never hardcoded in source).
+  static const String devApiKeyFromEnvironment = String.fromEnvironment(
+    'GEMINI_DEV_API_KEY',
+  );
+
+  /// Optional remote HTTPS backend base URL supplied via
+  /// `--dart-define=GEMINI_BACKEND_URL=https://.../api/live`.
+  static const String remoteBackendUrlFromEnvironment = String.fromEnvironment(
+    'GEMINI_BACKEND_URL',
+  );
 
   /// Default live model, per Google's Live API documentation.
   static const String defaultModel = 'gemini-4-live';
@@ -48,9 +62,9 @@ class UserSettings extends ChangeNotifier {
   /// settings screen.
   static const knownModels = <String, String>{
     defaultModel: 'Modèle principal · conversation temps réel',
-    'gemini-live-1': 'Modèle secondaire · réactivité maximale',
-    'gemini-3.8-live-extended-thinking':
-        'Modèle secondaire · raisonnement approfondi',
+    'gemini-live-1': 'WebRTC & WS · réactivité maximale (GA)',
+    'gemini-live-duplex-1': 'WebRTC v1beta · full-duplex audio continu',
+    'gemini-3.8-live-extended-thinking': 'WebSocket · raisonnement approfondi',
   };
 
   static const _legacyModelMigrations = <String, String>{
@@ -70,10 +84,25 @@ class UserSettings extends ChangeNotifier {
   String _voice = 'Puck';
   String _language = 'fr-FR';
   String _model = defaultModel;
+  LiveTransportMode _transportMode = LiveTransportMode.websocket;
   ThemeMode _themeMode = ThemeMode.system;
   String _systemInstruction = defaultSystemInstruction;
 
   String? get apiKey => _apiKey;
+
+  /// Effective key for local dev/personal usage: secure-storage key first,
+  /// otherwise optional external `--dart-define=GEMINI_DEV_API_KEY=...`.
+  String? get effectiveApiKey {
+    final stored = _apiKey?.trim();
+    if (stored != null && stored.isNotEmpty) return stored;
+    final env = devApiKeyFromEnvironment.trim();
+    return env.isEmpty ? null : env;
+  }
+
+  /// True when an external HTTPS backend URL is configured via dart-define.
+  bool get hasRemoteBackend =>
+      remoteBackendUrlFromEnvironment.trim().isNotEmpty;
+
   bool get hasApiKey => _apiKey != null && _apiKey!.trim().isNotEmpty;
   bool get loaded => _loaded;
   bool get testingKey => _testingKey;
@@ -81,6 +110,7 @@ class UserSettings extends ChangeNotifier {
   String get voice => _voice;
   String get language => _language;
   String get model => _model;
+  LiveTransportMode get transportMode => _transportMode;
   ThemeMode get themeMode => _themeMode;
   String get systemInstruction => _systemInstruction;
 
@@ -108,6 +138,11 @@ class UserSettings extends ChangeNotifier {
     if (migratedModel != null && migratedModel != rawModel) {
       await secureStore_.write(_modelKey, _model);
     }
+    final rawTransport = await secureStore_.read(_transportModeKey);
+    _transportMode = LiveTransportMode.values.firstWhere(
+      (m) => m.name == rawTransport,
+      orElse: () => LiveTransportMode.websocket,
+    );
     final theme = await secureStore_.read(_themeModeKey);
     _themeMode = ThemeMode.values.firstWhere(
       (m) => m.name == theme,
@@ -167,6 +202,14 @@ class UserSettings extends ChangeNotifier {
     if (next == _model) return;
     _model = next;
     await secureStore_.write(_modelKey, next);
+    notifyListeners();
+  }
+
+  /// Persists the preferred real-time transport (`webrtc` or `websocket`).
+  Future<void> setTransportMode(LiveTransportMode mode) async {
+    if (_transportMode == mode) return;
+    _transportMode = mode;
+    await secureStore_.write(_transportModeKey, mode.name);
     notifyListeners();
   }
 

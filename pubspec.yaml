@@ -38,6 +38,7 @@ dependencies:
   record: ^7.2.0
   flutter_soloud: ^5.5.2
   flutter_secure_storage: ^11.2.0
+  flutter_webrtc: ^1.8.0
 
 dev_dependencies:
   flutter_test:
