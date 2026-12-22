@@ -174,6 +174,7 @@ class LiveSessionManager extends ChangeNotifier {
               },
             ),
           ),
+          generation,
         ),
         audio_.preparePlayback(),
       ]);
