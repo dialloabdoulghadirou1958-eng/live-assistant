@@ -63,8 +63,8 @@ Android configuré dans le dépôt : AGP `9.3.1`, Kotlin `2.4.20`, Gradle `9.5.0
   - `proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")`
   - `ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }` (uniquement en `release`, garantissant l'exclusion des `.so` ARM32/x86/x86_64 y compris depuis l'AAR transitif `io.github.webrtc-sdk:android:150.7871.10`, sans casser le debug sur émulateur).
 - **`.github/workflows/android-apk.yml`** :
-  - Compilation : `flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/debug-symbols/android-arm64 --analyze-size`
-  - Étape de **vérification bloquante en CI** via `unzip -l` confirmant la présence de `lib/arm64-v8a/` et l'**absence totale** de `armeabi`, `armeabi-v7a`, `x86`, `x86_64`.
+  - Compilation : `flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/debug-symbols/android-arm64` (sans `--analyze-size`, incompatible avec `--split-debug-info` dans la CLI Flutter).
+  - Étape de **vérification bloquante en CI** via `unzip -lv` (détail des tailles) et `unzip -l` confirmant la présence de `lib/arm64-v8a/` et l'**absence totale** de `armeabi`, `armeabi-v7a`, `x86`, `x86_64`.
   - Artefact des symboles d'obfuscation téléversé **séparément** (jamais embarqué dans l'APK).
 
 ---
@@ -108,7 +108,7 @@ Android configuré dans le dépôt : AGP `9.3.1`, Kotlin `2.4.20`, Gradle `9.5.0
 
 ## 7. Limites restantes et recommandations
 
-1. **Vérifier le premier build APK ARM64 sur GitHub Actions** : confirmer la taille réelle finale, le rapport `--analyze-size` et que la vérification `unzip -l` n'affiche que `lib/arm64-v8a/`. Conserver l'artefact `live-assistant-arm64-debug-symbols` pour désobfusquer d'éventuelles stack traces.
+1. **Vérifier le premier build APK ARM64 sur GitHub Actions** : confirmer la taille réelle finale, le détail `unzip -lv` et que la vérification `unzip -l` n'affiche que `lib/arm64-v8a/` (ou exécuter ponctuellement en local `flutter build apk --release --target-platform android-arm64 --analyze-size` sans `--split-debug-info` pour une analyse détaillée DevTools). Conserver l'artefact `live-assistant-arm64-debug-symbols` pour désobfusquer d'éventuelles stack traces.
 2. **Tester R8 sur un vrai téléphone Android** : lancer un appel WebRTC **et** un appel WebSocket, vérifier micro, haut-parleur, Bluetooth, `flutter_secure_storage`, arrière-plan/reprise et coupure réseau.
 3. **Alignement mineur de version CI** : `.github/workflows/*.yml` épingle Flutter `3.50.1` alors que ce conteneur tourne sous `3.50.4` (laissé inchangé pour respecter la consigne de ne pas modifier arbitrairement les versions).
 4. **Prochaine grande réduction possible de l'APK** : si vous décidez ultérieurement d'abandonner le transport WebSocket de repli au profit de 100 % WebRTC, retirer `flutter_soloud` réduira fortement la taille des bibliothèques natives C++.
