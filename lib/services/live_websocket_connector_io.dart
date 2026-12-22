@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'websocket_compression.dart';
+
 Future<WebSocketChannel> connect(
   Uri uri,
   Map<String, dynamic> headers,
@@ -22,9 +24,10 @@ Future<WebSocketChannel> connect(
 
   if (kDebugMode) {
     final extensions = socket.extensions;
+    final compressionActive = hasPerMessageDeflate(extensions);
     debugPrint(
       'Gemini Live WebSocket compression: '
-      '${extensions.isEmpty ? 'not negotiated' : extensions}',
+      '${compressionActive ? 'permessage-deflate active (lossless)' : 'not negotiated; PCM is sent uncompressed'}',
     );
   }
 
