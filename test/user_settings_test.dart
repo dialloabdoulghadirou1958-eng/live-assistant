@@ -65,14 +65,39 @@ void main() {
 
     test('voice, language and theme persist through the store', () async {
       await settings.load();
-      await settings.setVoice('Kore');
+      await settings.setVoice('Fola');
       await settings.setLanguage('en-US');
       await settings.setThemeMode(ThemeMode.dark);
       final reloaded = UserSettings(secureStore: store);
       await reloaded.load();
-      expect(reloaded.voice, 'Kore');
+      expect(reloaded.voice, 'Fola');
       expect(reloaded.language, 'en-US');
       expect(reloaded.themeMode, ThemeMode.dark);
+    });
+
+    test('legacy 3.8 preference migrates to the Free-tier Gemini 4 model', () async {
+      await store.write('gemini_live_model', 'gemini-3.8-live');
+      await store.write('gemini_voice', 'Puck');
+
+      final migrated = UserSettings(secureStore: store);
+      await migrated.load();
+
+      expect(migrated.model, 'gemini-4-live');
+      expect(migrated.voice, 'Puck');
+    });
+
+    test('voice choices follow the selected model', () async {
+      await settings.load();
+      expect(settings.availableVoices.keys, contains('Fola'));
+      expect(settings.availableVoices.keys, isNot(contains('Puck')));
+
+      await settings.setModel('gemini-4-live');
+      expect(settings.voice, 'Puck');
+      expect(settings.availableVoices.keys, contains('Puck'));
+
+      await settings.setModel('gemini-live-1');
+      expect(settings.voice, 'Fola');
+      expect(settings.availableVoices.keys, contains('Fola'));
     });
 
     test('model selection persists through the store', () async {
@@ -97,7 +122,7 @@ void main() {
 
     test('model falls back to default for unknown values', () async {
       await settings.load();
-      await settings.setModel('gemini-live-1');
+      await settings.setModel('gemini-4-live');
       await settings.setModel('inconnu');
       expect(settings.model, UserSettings.defaultModel);
     });
