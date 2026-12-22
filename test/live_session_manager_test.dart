@@ -116,6 +116,8 @@ void main() {
         await _settle();
         expect(manager.clientApiKey, 'key-one');
         expect(manager.controllerForTest, isNotNull);
+        expect(manager.connectionMetrics, isNotNull);
+        expect(manager.isReconnecting, isFalse);
 
         await settings.setApiKey('key-two');
         await _settle();
