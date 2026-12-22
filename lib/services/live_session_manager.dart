@@ -44,6 +44,8 @@ class LiveSessionManager extends ChangeNotifier {
   String? _errorMessage;
   bool _wasInterrupted = false;
   int? _lastSignature;
+  bool _hasEstablishedSession = false;
+  int? _terminalCleanupGeneration;
 
   StreamSubscription<Uint8List>? _incomingAudioSub;
 
@@ -93,6 +95,8 @@ class LiveSessionManager extends ChangeNotifier {
   Future<String?> start() async {
     if (isConnected || isConnecting) return null;
     final generation = ++_sessionGeneration;
+    _hasEstablishedSession = false;
+    _terminalCleanupGeneration = null;
     final apiKey = _normalizedKey(settings_.apiKey);
     if (apiKey == null) {
       const msg = 'Aucune clé API configurée. Ouvrez les paramètres.';
@@ -148,11 +152,7 @@ class LiveSessionManager extends ChangeNotifier {
                 // Never interpolate raw errors: socket errors can embed
                 // the request URL, which carries the API key.
                 debugPrint('Live error (${e.runtimeType})');
-                _setUiState(LiveSessionUiState.error);
-                _setError(
-                  'Erreur de session. Vérifiez la clé API et le réseau, '
-                  'puis relancez la conversation.',
-                );
+                unawaited(_handleUnexpectedDisconnect(generation));
               },
               onClose: (code, reason) {
                 if (generation != _sessionGeneration) return;
@@ -166,11 +166,7 @@ class LiveSessionManager extends ChangeNotifier {
                 // surface an error when it reports itself disconnected.
                 if (controller.state == LiveSessionState.disconnected &&
                     !controller.isConnected) {
-                  _setError(
-                    'Session fermée (code $code). '
-                    'Relancez la conversation.',
-                  );
-                  _setUiState(LiveSessionUiState.error);
+                  unawaited(_handleUnexpectedDisconnect(generation));
                 }
               },
             ),
@@ -234,6 +230,7 @@ class LiveSessionManager extends ChangeNotifier {
           debugPrint('Incoming audio error (${e.runtimeType})'),
       cancelOnError: false,
     );
+    _hasEstablishedSession = true;
 
     _setUiState(
       controller.isReconnecting
@@ -277,8 +274,51 @@ class LiveSessionManager extends ChangeNotifier {
   }
 
   /// Stops everything: mic, playback, then the WebSocket session.
+  /// Handles a terminal socket loss after the package has exhausted its
+  /// reconnect policy. The short grace period prevents a transient state
+  /// update between a socket close and the controller's reconnect flag from
+  /// being mistaken for a final failure.
+  Future<void> _handleUnexpectedDisconnect(int generation) async {
+    if (!_hasEstablishedSession ||
+        _terminalCleanupGeneration == generation) {
+      return;
+    }
+
+    _terminalCleanupGeneration = generation;
+    try {
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+      if (generation != _sessionGeneration || !_hasEstablishedSession) return;
+
+      final controller = _controller;
+      if (controller != null &&
+          (controller.state != LiveSessionState.disconnected ||
+              controller.isConnected ||
+              controller.isReconnecting)) {
+        return;
+      }
+
+      _hasEstablishedSession = false;
+      await _incomingAudioSub?.cancel();
+      _incomingAudioSub = null;
+      await audio_.stopMic();
+      await audio_.stopPlayback();
+
+      if (generation != _sessionGeneration) return;
+      _setError(
+        'Connexion perdue après plusieurs tentatives. '
+        'Vérifiez le réseau puis relancez la conversation.',
+      );
+      _setUiState(LiveSessionUiState.error);
+    } finally {
+      if (_terminalCleanupGeneration == generation) {
+        _terminalCleanupGeneration = null;
+      }
+    }
+  }
+
   Future<void> stop() async {
     // Cancel any permission, connection or microphone startup still awaiting.
+    _hasEstablishedSession = false;
     _sessionGeneration++;
     await _incomingAudioSub?.cancel();
     _incomingAudioSub = null;
@@ -328,6 +368,15 @@ class LiveSessionManager extends ChangeNotifier {
   void _onControllerChanged() {
     final controller = _controller;
     if (controller == null) return;
+
+    // If all reconnect attempts are exhausted, release native audio
+    // resources instead of leaving a microphone streaming into a dead socket.
+    if (_hasEstablishedSession &&
+        controller.state == LiveSessionState.disconnected &&
+        !controller.isConnected &&
+        !controller.isReconnecting) {
+      unawaited(_handleUnexpectedDisconnect(_sessionGeneration));
+    }
 
     // Barge-in: flush obsolete queued audio exactly once per
     // interruption (rising edge), not on every notification while the
@@ -463,6 +512,7 @@ class LiveSessionManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _hasEstablishedSession = false;
     _sessionGeneration++;
     settings_.removeListener(_onSettingsChanged);
     _incomingAudioSub?.cancel();
