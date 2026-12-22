@@ -26,6 +26,9 @@ LiveConnectParameters buildLiveConnectParameters({
 }) {
   return LiveConnectParameters(
     model: settings.model,
+    // Preserve conversation context across temporary network drops.
+    // Transparent mode lets the SDK identify buffered messages to replay.
+    sessionResumption: SessionResumptionConfig(transparent: true),
     config: GenerationConfig(
       responseModalities: [Modality.AUDIO],
       speechConfig: SpeechConfig(
