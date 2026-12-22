@@ -121,9 +121,11 @@ class LiveSessionManager extends ChangeNotifier {
     // initialized in parallel with the websocket handshake so the first
     // generated audio chunk does not pay the native audio startup cost.
     controller.clearHistory();
+    var initialConnectPending = true;
     try {
       await Future.wait<void>([
-        controller.connect(
+        _connectWithInitialRetry(
+          controller,
           buildLiveConnectParameters(
             settings: settings_,
             callbacks: LiveCallbacks(
@@ -137,7 +139,7 @@ class LiveSessionManager extends ChangeNotifier {
               onError: (e, st) {
                 if (generation != _sessionGeneration) return;
                 // A recoverable socket failure is not a terminal session error.
-                if (controller.isReconnecting) {
+                if (initialConnectPending || controller.isReconnecting) {
                   _setError(null);
                   _setUiState(LiveSessionUiState.connecting);
                   return;
@@ -153,7 +155,7 @@ class LiveSessionManager extends ChangeNotifier {
               },
               onClose: (code, reason) {
                 if (generation != _sessionGeneration) return;
-                if (controller.isReconnecting) {
+                if (initialConnectPending || controller.isReconnecting) {
                   _setError(null);
                   _setUiState(LiveSessionUiState.connecting);
                   return;
@@ -175,6 +177,7 @@ class LiveSessionManager extends ChangeNotifier {
         ),
         audio_.preparePlayback(),
       ]);
+      initialConnectPending = false;
     } catch (e) {
       if (generation != _sessionGeneration) return null;
       try {
@@ -233,6 +236,39 @@ class LiveSessionManager extends ChangeNotifier {
           : LiveSessionUiState.listening,
     );
     return null;
+  }
+
+  /// Retries failures during the very first WebSocket handshake.
+  /// The package policy handles GoAway and abnormal closes after setup;
+  /// initial handshake failures are surfaced by connect() as thrown errors.
+  Future<void> _connectWithInitialRetry(
+    GeminiLiveSessionController controller,
+    LiveConnectParameters parameters,
+    int generation,
+  ) async {
+    const retryDelays = [
+      Duration(milliseconds: 500),
+      Duration(seconds: 1),
+      Duration(seconds: 2),
+      Duration(seconds: 4),
+      Duration(seconds: 8),
+    ];
+
+    for (var attempt = 0; attempt <= retryDelays.length; attempt++) {
+      if (generation != _sessionGeneration) return;
+      try {
+        await controller.connect(parameters);
+        return;
+      } catch (error, stackTrace) {
+        if (generation != _sessionGeneration) return;
+        if (attempt == retryDelays.length) {
+          Error.throwWithStackTrace(error, stackTrace);
+        }
+        _setError(null);
+        _setUiState(LiveSessionUiState.connecting);
+        await Future<void>.delayed(retryDelays[attempt]);
+      }
+    }
   }
 
   /// Stops everything: mic, playback, then the WebSocket session.
