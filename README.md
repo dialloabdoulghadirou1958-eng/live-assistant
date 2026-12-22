@@ -4,7 +4,9 @@ Application personnelle Flutter de conversation vocale temps réel avec
 **Google Gemini Live** (`gemini-3.8-live`), directement depuis l'appareil :
 **aucun backend personnel** (ni serveur, ni Firebase, ni Supabase, ni proxy).
 Le téléphone parle au WebSocket officiel Google `BidiGenerateContent` via le
-package `gemini_live` 2026.12.20.
+package `gemini_live` 2026.12.20. Sur Android/iOS, le connecteur natif propose
+la compression WebSocket sans perte `permessage-deflate` et utilise Ping/Pong
+pour détecter les connexions mobiles mortes.
 
 ## Fonctionnement
 
@@ -79,14 +81,24 @@ les conversations vocales.
 
 Google Live API (`BidiGenerateContent`) attend actuellement du PCM linéaire
 16 bits à 16 kHz mono en entrée et renvoie du PCM 16 bits à 24 kHz mono.
-Google a confirmé publiquement le 17 décembre 2026 qu'aucun codec d'entrée
-audio compressé n'est pris en charge pour ce flux Live.
+L'API n'accepte pas un flux audio applicatif FLAC/Opus/AAC à la place du PCM.
 
-L'application n'encode donc pas en Opus/AAC (avec perte), FLAC ou ZIP avant
-l'envoi : ces formats ne sont pas des payloads audio décodables par l'API Live.
-Compresser puis décompresser sur le téléphone avant l'envoi ne réduirait pas
-le trafic réseau. Le cadrage PCM 40 ms préserve exactement les octets capturés
-et améliore la régularité, mais **ne réduit pas la quantité de données**.
+Pour réduire le trafic sans modifier le son, l'application native propose
+maintenant l'extension WebSocket RFC 7692 `permessage-deflate`. Elle compresse
+les messages WebSocket (dont le JSON qui transporte le PCM encodé en base64)
+avec DEFLATE, de façon **strictement réversible** : les échantillons audio
+reçus par Google restent identiques. Le serveur doit toutefois accepter
+l'extension pendant le handshake. En mode debug, l'application affiche la
+liste réelle des extensions négociées ; si Google ne renvoie aucune extension,
+aucune compression n'est active et les données restent en PCM brut. Aucun taux
+de réduction n'est garanti avant une mesure sur une vraie connexion Google.
+
+Sur navigateur, le handshake et la négociation des extensions sont laissés à
+l'implémentation WebSocket du navigateur. La couche Dart native utilise aussi
+Ping/Pong toutes les 30 secondes pour détecter plus rapidement une socket
+bloquée ; ces pings ne prolongent pas la durée de vie d'une session côté Google.
+Le cadrage PCM 40 ms préserve exactement les octets capturés et améliore la
+régularité, mais ne réduit pas à lui seul la quantité d'audio.
 
 La reprise de session est activée en mode non transparent. Le SDK maintient
 le handle et restaure le contexte, mais l'application ne rejoue pas encore les
@@ -94,12 +106,11 @@ trames PCM envoyées juste avant la coupure. Le mode transparent de Google
 nécessite un suivi des index de messages et la relecture de ceux non confirmés ;
 ce chemin n'est pas exposé par le contrôleur Dart actuel.
 
-Une compression sans perte qui économise réellement de la bande passante
-nécessiterait un relais personnalisé entre le téléphone et Google : le client
-enverrait un format compressé privé au relais, lequel le décompresserait avant
-de transmettre du PCM à Google. Ce projet n'a pas ce relais et conserve
-volontairement son architecture sans backend. Aucun compromis de qualité ou
-fausse économie de données n'a donc été introduit.
+Si Google refuse `permessage-deflate`, une compression audio sans perte
+spécifique au contenu nécessiterait toujours un relais personnalisé : le client
+enverrait un format compressé privé au relais, qui le décompresserait en PCM
+avant l'envoi à Google. Ce projet conserve son architecture sans backend et
+n'ajoute donc pas ce relais.
 
 La reprise de session implique aussi une conservation temporaire du contexte
 par Google. La documentation Google indique une durée de conservation pouvant
