@@ -308,8 +308,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildVoiceCard(AppColors colors) {
     final voiceName =
-        UserSettings.knownVoices[settings.voice] ?? settings.voice;
-    final voiceTone = UserSettings.knownVoices[settings.voice];
+        settings.availableVoices[settings.voice] ?? settings.voice;
+    final voiceTone = settings.availableVoices[settings.voice];
     final languageName =
         UserSettings.languages[settings.language] ?? settings.language;
 
@@ -330,9 +330,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onTap: () => _pickFromSheet<String>(
               title: 'Choisir une voix',
               icon: Icons.graphic_eq_rounded,
-              values: UserSettings.knownVoices.keys.toList(),
+              values: settings.availableVoices.keys.toList(),
               label: (v) => v,
-              subtitle: (v) => UserSettings.knownVoices[v] ?? '',
+              subtitle: (v) => settings.availableVoices[v] ?? '',
               selected: settings.voice,
               onSelect: (v) async => settings.setVoice(v),
             ),
