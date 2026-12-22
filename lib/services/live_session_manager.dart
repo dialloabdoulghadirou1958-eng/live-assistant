@@ -176,10 +176,13 @@ class LiveSessionManager extends ChangeNotifier {
             ),
           ),
           generation,
-        ),
+        ).whenComplete(() {
+          // The socket handshake has finished; subsequent closes belong to
+          // the established-session reconnect policy, not initial retries.
+          initialConnectPending = false;
+        }),
         audio_.preparePlayback(),
       ]);
-      initialConnectPending = false;
     } catch (e) {
       if (generation != _sessionGeneration) return null;
       try {
