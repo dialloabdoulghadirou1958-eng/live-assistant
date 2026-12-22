@@ -5,6 +5,7 @@ import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:record/record.dart';
 
 import 'live_audio_service.dart';
+import 'pcm_frame_assembler.dart';
 
 /// Production [LiveAudioService]: `record` microphone capture and a
 /// single continuous SoLoud buffer-stream player.
@@ -21,6 +22,10 @@ import 'live_audio_service.dart';
 class AudioService implements LiveAudioService {
   AudioRecorder? _recorder;
   StreamSubscription<Uint8List>? _micSub;
+  static const int _micFrameBytes = 1280; // 40 ms at 16 kHz mono PCM16.
+  final PcmFrameAssembler _micFrameAssembler =
+      PcmFrameAssembler(frameBytes: _micFrameBytes);
+  void Function(Uint8List chunk)? _onMicFrame;
 
   AudioSource? _playbackSource;
   Future<void>? _soloudInit;
@@ -70,13 +75,14 @@ class AudioService implements LiveAudioService {
           noiseSuppress: true,
         ),
       );
+      _micFrameAssembler.reset();
+      _onMicFrame = onChunk;
       _micSub = stream.listen(
         (chunk) {
-          _micAmplitude.value = pcmAmplitude(chunk);
-          try {
-            onChunk(chunk);
-          } catch (e) {
-            debugPrint('Mic chunk forward failed (${e.runtimeType})');
+          // Native recorder chunk boundaries are platform-dependent. Normalize
+          // them to 40 ms without changing a single captured PCM sample.
+          for (final frame in _micFrameAssembler.add(chunk)) {
+            _forwardMicFrame(frame);
           }
         },
         onError: (Object e) {
@@ -85,8 +91,21 @@ class AudioService implements LiveAudioService {
       );
       return null;
     } catch (e) {
+      _micFrameAssembler.reset();
+      _onMicFrame = null;
       debugPrint('Mic start failed (${e.runtimeType})');
       return 'Impossible de démarrer le microphone. Réessayez.';
+    }
+  }
+
+  void _forwardMicFrame(Uint8List frame) {
+    _micAmplitude.value = pcmAmplitude(frame);
+    final callback = _onMicFrame;
+    if (callback == null) return;
+    try {
+      callback(frame);
+    } catch (e) {
+      debugPrint('Mic chunk forward failed (${e.runtimeType})');
     }
   }
 
@@ -99,6 +118,11 @@ class AudioService implements LiveAudioService {
     }
     await _micSub?.cancel();
     _micSub = null;
+    // Deliver the last captured bytes before the manager disconnects Gemini.
+    // Padding is digital silence only; every captured sample stays bit-exact.
+    final finalFrame = _micFrameAssembler.flush();
+    if (finalFrame != null) _forwardMicFrame(finalFrame);
+    _onMicFrame = null;
     _micAmplitude.value = 0;
   }
 
