@@ -195,7 +195,7 @@ void main() {
         await tester.pump();
         expect(tester.takeException(), isNull);
         expect(find.text('Sombre'), findsOneWidget);
-        expect(find.textContaining('gemini-live-1), findsNWidgets(2));
+        expect(find.textContaining('gemini-live-1'), findsNWidgets(2));
       });
 
       testWidgets('ApiKeySetupScreen renders at 320x640 in $mode', (
@@ -211,7 +211,7 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         expect(tester.takeException(), isNull);
         expect(find.text('Commencer'), findsOneWidget);
-        expect(find.text('gemini-live-1), findsOneWidget);
+        expect(find.text('gemini-live-1'), findsOneWidget);
       });
     }
   });
