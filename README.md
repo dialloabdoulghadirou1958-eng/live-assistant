@@ -27,12 +27,15 @@ package `gemini_live` 2026.12.20.
    par-dessus sa réponse, l'événement `interrupted` vide immédiatement la
    file de lecture (une seule fois par interruption) et les fragments audio
    de la réponse annulée encore en transit sont ignorés.
-5. La reprise de session est activée en mode transparent. Le contrôleur du
-   package utilise une politique de reconnexion exponentielle : 6 tentatives,
-   départ à 500 ms, plafond à 8 s, avec traitement de `GoAway` et des fermetures
-   anormales. Les métriques de connexion (latence d'établissement, première
-   réponse audio et récupération) sont exposées par le gestionnaire pour
-   diagnostic. Quand l'application passe en arrière-plan, la session et le
+5. La reprise de session est activée pour conserver le contexte après une
+   coupure. Le démarrage réessaie jusqu'à 6 fois (500 ms, 1, 2, 4 puis 8 s).
+   Après établissement, le contrôleur applique aussi une reconnexion
+   exponentielle avec 6 tentatives, un plafond à 8 s et le traitement de
+   `GoAway`/fermetures anormales. Les métriques de connexion (latence
+   d'établissement, première réponse audio et récupération) sont exposées par
+   le gestionnaire. Les blocs micro émis pendant une coupure ne sont pas
+   rejoués : le SDK actuel ne gère pas leur relecture avec index d'accusé de
+   réception. Quand l'application passe en arrière-plan, la session et le
    micro sont arrêtés proprement (Android suspend le micro dans ce cas).
 
 ## Interface « Éclat »
@@ -84,6 +87,12 @@ l'envoi : ces formats ne sont pas des payloads audio décodables par l'API Live.
 Compresser puis décompresser sur le téléphone avant l'envoi ne réduirait pas
 le trafic réseau. Le cadrage PCM 40 ms préserve exactement les octets capturés
 et améliore la régularité, mais **ne réduit pas la quantité de données**.
+
+La reprise de session est activée en mode non transparent. Le SDK maintient
+le handle et restaure le contexte, mais l'application ne rejoue pas encore les
+trames PCM envoyées juste avant la coupure. Le mode transparent de Google
+nécessite un suivi des index de messages et la relecture de ceux non confirmés ;
+ce chemin n'est pas exposé par le contrôleur Dart actuel.
 
 Une compression sans perte qui économise réellement de la bande passante
 nécessiterait un relais personnalisé entre le téléphone et Google : le client
