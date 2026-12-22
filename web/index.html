@@ -1,38 +1,14 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Live Assistant — conversation vocale temps réel avec Google Gemini Live.">
-  <meta name="theme-color" content="#F4F2FC" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#060816" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F7F6F3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0E0F10" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
-
-  <!--
-    Uncomment the tag below to lay the app out underneath the parts of the
-    screen that the device obstructs, such as a display cutout, the rounded
-    corners of the screen, or a home indicator.
-
-    Without it, the browser keeps the app clear of them, and `SafeArea` and
-    `MediaQuery.paddingOf` report no padding. With it, the app covers the whole
-    screen, and it is up to the app to keep its own content out of the way,
-    which is what `SafeArea` is for.
-  -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
   <!-- iOS meta tags & icons -->
@@ -54,23 +30,24 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #F4F2FC;
-      color: #16132E;
+      background: #F7F6F3;
+      color: #141413;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
 
     @media (prefers-color-scheme: dark) {
       html, body {
-        background: #060816;
-        color: #F5F3FF;
+        background: #0E0F10;
+        color: #F2F1EE;
       }
       #flutter-loader .loader-sub {
-        color: #B9B5DE;
+        color: #B0AEA8;
       }
-      #flutter-loader .loader-ring {
-        border-color: rgba(255, 255, 255, 0.14);
-        border-top-color: #8D91FF;
-        border-right-color: #5DE8DD;
+      #flutter-loader .loader-bar {
+        background: #F2F1EE;
+      }
+      #flutter-loader .loader-bar.center {
+        background: #3AB8A4;
       }
     }
 
@@ -82,9 +59,9 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 18px;
+      gap: 14px;
       background: inherit;
-      transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.32s;
+      transition: opacity 0.24s cubic-bezier(0.2, 0, 0, 1), visibility 0.24s;
     }
 
     #flutter-loader.hidden {
@@ -93,60 +70,58 @@
       pointer-events: none;
     }
 
-    #flutter-loader .loader-orb {
-      position: relative;
-      width: 72px;
-      height: 72px;
+    #flutter-loader .loader-mark {
       display: flex;
       align-items: center;
       justify-content: center;
-    }
-
-    #flutter-loader .loader-core {
-      width: 36px;
+      gap: 6px;
       height: 36px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, #36D6CB 0%, #6F7BFF 52%, #FF9CD6 100%);
-      box-shadow: 0 0 28px rgba(111, 123, 255, 0.42);
-      animation: loader-pulse 1.9s ease-in-out infinite;
     }
 
-    #flutter-loader .loader-ring {
-      position: absolute;
-      inset: 0;
-      border-radius: 50%;
-      border: 2px solid rgba(42, 36, 102, 0.12);
-      border-top-color: #6F7BFF;
-      border-right-color: #36D6CB;
-      animation: loader-spin 1.15s linear infinite;
+    #flutter-loader .loader-bar {
+      width: 4px;
+      border-radius: 4px;
+      background: #141413;
+      animation: loader-breathe 1.2s ease-in-out infinite;
+    }
+
+    #flutter-loader .loader-bar.side {
+      height: 16px;
+      opacity: 0.72;
+    }
+
+    #flutter-loader .loader-bar.center {
+      height: 30px;
+      background: #0E6B5E;
+      animation-delay: 0.16s;
+    }
+
+    #flutter-loader .loader-bar.right {
+      height: 20px;
+      animation-delay: 0.32s;
     }
 
     #flutter-loader .loader-title {
-      font-size: 18px;
-      font-weight: 700;
+      font-size: 16px;
+      font-weight: 600;
       letter-spacing: -0.02em;
     }
 
     #flutter-loader .loader-sub {
       font-size: 13px;
-      color: #57527A;
+      color: #52504B;
       text-align: center;
-      max-width: 280px;
+      max-width: 260px;
       padding: 0 16px;
     }
 
-    @keyframes loader-spin {
-      to { transform: rotate(360deg); }
-    }
-
-    @keyframes loader-pulse {
-      0%, 100% { transform: scale(0.92); opacity: 0.85; }
-      50% { transform: scale(1.06); opacity: 1; }
+    @keyframes loader-breathe {
+      0%, 100% { transform: scaleY(0.75); opacity: 0.65; }
+      50% { transform: scaleY(1.05); opacity: 1; }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      #flutter-loader .loader-ring,
-      #flutter-loader .loader-core {
+      #flutter-loader .loader-bar {
         animation: none;
       }
     }
@@ -154,12 +129,13 @@
 </head>
 <body>
   <div id="flutter-loader" role="status" aria-live="polite" aria-label="Chargement de Live Assistant">
-    <div class="loader-orb" aria-hidden="true">
-      <div class="loader-ring"></div>
-      <div class="loader-core"></div>
+    <div class="loader-mark" aria-hidden="true">
+      <div class="loader-bar side"></div>
+      <div class="loader-bar center"></div>
+      <div class="loader-bar side right"></div>
     </div>
     <div class="loader-title">Live Assistant</div>
-    <div class="loader-sub" id="loading-status">Initialisation de l’application…</div>
+    <div class="loader-sub" id="loading-status">Initialisation…</div>
   </div>
 
   <script>
@@ -173,7 +149,7 @@
         el.classList.add('hidden');
         setTimeout(function () {
           if (el.parentNode) el.parentNode.removeChild(el);
-        }, 380);
+        }, 280);
       }
       window.addEventListener('flutter-first-frame', dismissLoader, { once: true });
     })();

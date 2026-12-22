@@ -13,16 +13,17 @@ import '../services/user_settings.dart';
 import '../widgets/brand_mark.dart';
 import '../widgets/mic_key.dart';
 import '../widgets/status_line.dart';
+import '../widgets/transcript_sheet.dart';
 import '../widgets/voice_orb.dart';
 import 'settings_screen.dart';
 
-/// Écran principal « Éclat » : un astrolabe vocal vivant, une promesse
-/// éditoriale, puis une session immersive.
+/// Primary voice screen for "Diapason".
 ///
-/// Pendant le live, la boule animée est le seul élément visible : les textes
-/// (statut, titres, transcription) sont masqués. Après la fin de la
-/// discussion, la transcription reste en arrière-plan (conservée par le
-/// gestionnaire de session) sans être réaffichée à l'écran.
+/// Calm, uncluttered layout with one dominant focal anchor (the Diapason
+/// acoustic core) and one ergonomic primary control in the thumb zone
+/// ([MicKey]). During a live session the user always sees their real-time state,
+/// elapsed duration (tabular figures), and can open the live transcript sheet
+/// on demand without crowding the voice stage.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.manager, required this.settings});
 
@@ -35,6 +36,9 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _textController = TextEditingController();
+  Timer? _sessionTimer;
+  DateTime? _sessionStartedAt;
+  Duration _elapsed = Duration.zero;
 
   LiveSessionManager get manager => widget.manager;
 
@@ -42,15 +46,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    manager.addListener(_syncTimer);
+    _syncTimer();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Android suspend le micro en arrière-plan (et à la fermeture) : on ferme
-    // proprement la session plutôt que d'écrire dans un enregistreur suspendu.
+    // Android suspends the microphone in background and on detach: close the
+    // session cleanly instead of writing to a suspended recorder.
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       unawaited(manager.suspendForBackground());
+    }
+  }
+
+  void _syncTimer() {
+    if (manager.isConnected) {
+      if (_sessionTimer == null) {
+        _sessionStartedAt = DateTime.now();
+        _elapsed = Duration.zero;
+        _sessionTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (!mounted || _sessionStartedAt == null) return;
+          setState(() {
+            _elapsed = DateTime.now().difference(_sessionStartedAt!);
+          });
+        });
+      }
+    } else if (_sessionTimer != null) {
+      _sessionTimer?.cancel();
+      _sessionTimer = null;
+      _sessionStartedAt = null;
+      _elapsed = Duration.zero;
     }
   }
 
@@ -58,7 +84,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (manager.isConnected || manager.isConnecting) {
       await manager.stop();
     } else {
-      // Le message d'erreur éventuel est affiché dans la bannière inline.
       await manager.start();
     }
   }
@@ -72,8 +97,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  void _openTranscript() {
+    unawaited(TranscriptSheet.show(context, manager));
+  }
+
+  void _sendText() {
+    final text = _textController.text.trim();
+    if (text.isEmpty) return;
+    if (manager.sendText(text)) {
+      _textController.clear();
+    }
+  }
+
   @override
   void dispose() {
+    _sessionTimer?.cancel();
+    manager.removeListener(_syncTimer);
     WidgetsBinding.instance.removeObserver(this);
     _textController.dispose();
     super.dispose();
@@ -86,11 +125,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Scaffold(
       backgroundColor: colors.background,
       resizeToAvoidBottomInset: true,
-      body: AuroraBackdrop(
+      body: StudioBackdrop(
         child: SafeArea(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 600),
+              constraints: const BoxConstraints(maxWidth: 680),
               child: SizedBox.expand(
                 child: ListenableBuilder(
                   listenable: Listenable.merge([manager, widget.settings]),
@@ -99,11 +138,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     final connected = manager.isConnected;
                     final connecting = manager.isConnecting;
                     final error = manager.errorMessage;
+                    final hasTranscript = manager.transcripts.isNotEmpty;
 
                     return Column(
                       children: [
                         _TopBar(
-                          model: manager.model,
+                          showTranscript: connected || hasTranscript,
+                          onTranscript: _openTranscript,
                           onSettings: _openSettings,
                         ),
                         Expanded(
@@ -115,30 +156,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                 context,
                               );
 
-                              // L'orbe s'adapte à la largeur et à la hauteur
-                              // disponibles pour ne jamais pousser le dock
-                              // hors de l'écran, même sur un petit téléphone.
                               final idleOrb = math
-                                  .min(
-                                    math.min(w * 0.62, h * 0.40),
-                                    252.0,
-                                  )
-                                  .clamp(146.0, 252.0);
+                                  .min(math.min(w * 0.56, h * 0.38), 228.0)
+                                  .clamp(128.0, 228.0);
                               final liveOrb = math
-                                  .min(
-                                    math.min(w * 0.80, h * 0.58),
-                                    320.0,
-                                  )
-                                  .clamp(170.0, 320.0);
+                                  .min(math.min(w * 0.72, h * 0.52), 296.0)
+                                  .clamp(156.0, 296.0);
 
-                              final Widget stage =
-                                  connected || connecting
+                              final Widget stage = connected || connecting
                                   ? _LiveStage(
                                       key: const ValueKey('live-stage'),
                                       state: state,
                                       orbSize: liveOrb,
-                                      micAmplitude:
-                                          manager.audio.micAmplitude,
+                                      elapsed: connected ? _elapsed : null,
+                                      micAmplitude: manager.audio.micAmplitude,
                                       outputAmplitude:
                                           manager.audio.outputAmplitude,
                                     )
@@ -146,8 +177,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                                       key: const ValueKey('idle-stage'),
                                       state: state,
                                       orbSize: idleOrb,
-                                      micAmplitude:
-                                          manager.audio.micAmplitude,
+                                      model: manager.model,
+                                      voice: widget.settings.voice,
+                                      micAmplitude: manager.audio.micAmplitude,
                                       outputAmplitude:
                                           manager.audio.outputAmplitude,
                                     );
@@ -184,14 +216,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                               ? const SizedBox(width: double.infinity)
                               : _ErrorBanner(
                                   message: error,
+                                  onRetry: connected || connecting
+                                      ? null
+                                      : _toggleSession,
                                   onDismiss: manager.clearError,
                                 ),
                         ),
+                        const HairlineDivider(),
                         _BottomDock(
                           state: state,
                           connected: connected,
                           connecting: connecting,
                           model: manager.model,
+                          voice: widget.settings.voice,
                           onToggle: _toggleSession,
                           amplitude: manager.audio.micAmplitude,
                           composer: _Composer(
@@ -211,74 +248,62 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
   }
-
-  void _sendText() {
-    final text = _textController.text.trim();
-    if (text.isEmpty) return;
-    if (manager.sendText(text)) {
-      _textController.clear();
-    }
-  }
 }
 
 // ---------------------------------------------------------------------------
-// En-tête
+// Top Bar (strictly single-row, crisp alignment, >= 48dp targets)
 // ---------------------------------------------------------------------------
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.model, required this.onSettings});
+  const _TopBar({
+    required this.showTranscript,
+    required this.onTranscript,
+    required this.onSettings,
+  });
 
-  final String model;
+  final bool showTranscript;
+  final VoidCallback onTranscript;
   final VoidCallback onSettings;
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     return SizedBox(
-      height: 70,
+      height: 64,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpace.lg),
         child: Row(
           children: [
-            const BrandMark(size: 32),
-            const SizedBox(width: 11),
+            const BrandMark(size: 26),
+            const SizedBox(width: AppSpace.md),
             Expanded(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Live Assistant',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.title.copyWith(
-                      color: colors.ink,
-                      fontSize: 17.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.45,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${model.toUpperCase()} · VOIX',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.eyebrow.copyWith(
-                      color: colors.inkMuted,
-                      fontSize: 8.5,
-                      letterSpacing: 1.75,
-                    ),
-                  ),
-                ],
+              child: Text(
+                'Live Assistant',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.screenTitle.copyWith(
+                  color: colors.ink,
+                  fontSize: 17,
+                  letterSpacing: -0.3,
+                ),
               ),
             ),
-            const SizedBox(width: 10),
-            RoundIconButton(
+            if (showTranscript) ...[
+              StudioIconButton(
+                icon: Icons.subject_rounded,
+                tooltip: 'Transcription',
+                semanticLabel: 'Ouvrir la transcription',
+                onPressed: onTranscript,
+                iconSize: 20,
+              ),
+              const SizedBox(width: AppSpace.xs),
+            ],
+            StudioIconButton(
               icon: Icons.tune_rounded,
               tooltip: 'Paramètres',
+              semanticLabel: 'Ouvrir les paramètres',
               onPressed: onSettings,
-              size: 44,
-              iconSize: 19,
+              iconSize: 20,
             ),
           ],
         ),
@@ -288,80 +313,75 @@ class _TopBar extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Zone centrale : orbe immersive (live) ou orbe + promesse (repos)
+// Center Stages
 // ---------------------------------------------------------------------------
 
-/// Filet décoratif encadrant un libellé d'accroche (état au repos).
-class _Kicker extends StatelessWidget {
-  const _Kicker(this.label);
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 22,
-            height: 1.6,
-            decoration: BoxDecoration(
-              gradient: colors.auroraLine,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          const SizedBox(width: 9),
-          Text(
-            label,
-            maxLines: 1,
-            style: AppText.eyebrow.copyWith(
-              color: colors.inkMuted,
-              fontSize: 9.5,
-              letterSpacing: 1.85,
-            ),
-          ),
-          const SizedBox(width: 9),
-          Container(
-            width: 22,
-            height: 1.6,
-            decoration: BoxDecoration(
-              gradient: colors.auroraLine,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Vue immersive de session : la boule animée est le seul élément visible.
-/// Aucun texte n'est affiché pendant le live (statut, titres, transcription).
 class _LiveStage extends StatelessWidget {
   const _LiveStage({
     super.key,
     required this.state,
     required this.orbSize,
+    required this.elapsed,
     required this.micAmplitude,
     required this.outputAmplitude,
   });
 
   final LiveSessionUiState state;
   final double orbSize;
+  final Duration? elapsed;
   final ValueListenable<double> micAmplitude;
   final ValueListenable<double> outputAmplitude;
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final hint = switch (state) {
+      LiveSessionUiState.connecting => 'Ouverture de la liaison audio…',
+      LiveSessionUiState.listening => 'Parlez librement, vous pouvez interrompre',
+      LiveSessionUiState.modelSpeaking => 'Parlez à tout moment pour interrompre',
+      _ => '',
+    };
+
     return Center(
-      child: VoiceOrb(
-        state: state,
-        size: orbSize,
-        micAmplitude: micAmplitude,
-        outputAmplitude: outputAmplitude,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            VoiceOrb(
+              state: state,
+              size: orbSize,
+              micAmplitude: micAmplitude,
+              outputAmplitude: outputAmplitude,
+            ),
+            const SizedBox(height: AppSpace.xl),
+            StatusLine(state: state),
+            if (elapsed != null) ...[
+              const SizedBox(height: AppSpace.xs),
+              Text(
+                _formatDuration(elapsed!),
+                style: AppText.mono.copyWith(
+                  color: colors.inkMuted,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+            if (hint.isNotEmpty) ...[
+              const SizedBox(height: AppSpace.sm),
+              Text(
+                hint,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.bodySmall.copyWith(
+                  color: colors.inkMuted,
+                  fontSize: 12.5,
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -372,146 +392,174 @@ class _IdleStage extends StatelessWidget {
     super.key,
     required this.state,
     required this.orbSize,
+    required this.model,
+    required this.voice,
     required this.micAmplitude,
     required this.outputAmplitude,
   });
 
   final LiveSessionUiState state;
   final double orbSize;
+  final String model;
+  final String voice;
   final ValueListenable<double> micAmplitude;
   final ValueListenable<double> outputAmplitude;
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final compact = MediaQuery.sizeOf(context).height < 700;
     final narrow = MediaQuery.sizeOf(context).width < 360;
-    final titleSize = narrow ? 46.0 : 58.0;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 0, 22, 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          VoiceOrb(
-            state: state,
-            size: orbSize,
-            micAmplitude: micAmplitude,
-            outputAmplitude: outputAmplitude,
-          ),
-          const SizedBox(height: 2),
-          StatusLine(state: state),
-          const SizedBox(height: 16),
-          const _Kicker('ASSISTANT VOCAL · TEMPS RÉEL'),
-          const SizedBox(height: 10),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Parlez.',
-                  textAlign: TextAlign.center,
-                  style: AppText.display.copyWith(
-                    fontSize: titleSize,
-                    color: colors.ink,
-                  ),
-                ),
-                GradientText(
-                  'Le reste s’illumine.',
-                  textAlign: TextAlign.center,
-                  style: AppText.displayItalic.copyWith(
-                    fontSize: titleSize * 0.78,
-                  ),
-                ),
-              ],
+    final titleSize = (narrow || compact) ? 40.0 : 52.0;
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.symmetric(
+          horizontal: AppSpace.xxl,
+          vertical: compact ? AppSpace.sm : AppSpace.lg,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            VoiceOrb(
+              state: state,
+              size: orbSize,
+              micAmplitude: micAmplitude,
+              outputAmplitude: outputAmplitude,
             ),
-          ),
-          const SizedBox(height: 11),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 320),
-            child: Text(
-              'Votre conversation vocale en temps réel, portée par '
-              'Gemini Live.',
-              textAlign: TextAlign.center,
-              style: AppText.body.copyWith(
-                color: colors.inkSoft,
-                fontSize: 14.5,
-                height: 1.5,
+            SizedBox(height: compact ? AppSpace.md : AppSpace.xl),
+            StatusLine(state: state),
+            SizedBox(height: compact ? AppSpace.sm : AppSpace.md),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: 'Parlez, ',
+                      style: AppText.display.copyWith(
+                        fontSize: titleSize,
+                        color: colors.ink,
+                      ),
+                    ),
+                    TextSpan(
+                      text: 'naturellement.',
+                      style: AppText.displayItalic.copyWith(
+                        fontSize: titleSize,
+                        color: colors.accent,
+                      ),
+                    ),
+                  ],
+                ),
+                textAlign: TextAlign.center,
               ),
             ),
-          ),
-        ],
+            SizedBox(height: compact ? AppSpace.xs : AppSpace.sm),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: Text(
+                'Conversation vocale directe avec Gemini Live, sans '
+                'intermédiaire.',
+                textAlign: TextAlign.center,
+                style: AppText.bodySmall.copyWith(
+                  color: colors.inkSoft,
+                  fontSize: compact ? 13 : 14,
+                  height: 1.5,
+                ),
+              ),
+            ),
+            SizedBox(height: compact ? AppSpace.sm : AppSpace.lg),
+            // Quiet unboxed metadata separated by typographic middots (zero pills).
+            Text(
+              '$model  ·  $voice',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: AppText.caption.copyWith(
+                color: colors.inkMuted,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
 // ---------------------------------------------------------------------------
-// Bannière d'erreur
+// Inline Status Banners
 // ---------------------------------------------------------------------------
 
 class _ErrorBanner extends StatelessWidget {
-  const _ErrorBanner({required this.message, required this.onDismiss});
+  const _ErrorBanner({
+    required this.message,
+    required this.onDismiss,
+    this.onRetry,
+  });
 
   final String message;
   final VoidCallback onDismiss;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.lg,
+        0,
+        AppSpace.lg,
+        AppSpace.md,
+      ),
       child: Semantics(
         liveRegion: true,
-        child: AuroraPanel(
-          radius: 22,
-          padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
-          blurred: false,
-          shadow: false,
-          tint: colors.errorSoft,
-          glowColor: colors.error,
-          borderGradient: LinearGradient(
-            colors: [
-              colors.error.withValues(alpha: 0.62),
-              colors.error.withValues(alpha: 0.24),
-              colors.error.withValues(alpha: 0.42),
-            ],
+        child: StudioSurface(
+          radius: AppRadius.md,
+          color: colors.errorSoft,
+          borderColor: colors.error.withValues(alpha: 0.28),
+          padding: const EdgeInsets.fromLTRB(
+            AppSpace.md,
+            AppSpace.xs,
+            AppSpace.xs,
+            AppSpace.xs,
           ),
           child: Row(
             children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: colors.error.withValues(alpha: 0.14),
-                ),
-                child: Icon(
-                  Icons.error_outline_rounded,
-                  size: 18,
-                  color: colors.error,
-                ),
+              Icon(
+                Icons.error_outline_rounded,
+                size: 18,
+                color: colors.error,
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: AppSpace.sm),
               Expanded(
-                child: Text(
-                  message,
-                  style: AppText.bodySmall.copyWith(
-                    color: colors.error,
-                    fontSize: 12.8,
-                    height: 1.4,
-                    fontWeight: FontWeight.w600,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpace.sm),
+                  child: Text(
+                    message,
+                    style: AppText.bodySmall.copyWith(
+                      color: colors.error,
+                      fontWeight: FontWeight.w500,
+                      height: 1.35,
+                    ),
                   ),
                 ),
               ),
-              const SizedBox(width: 2),
-              RoundIconButton(
+              if (onRetry != null)
+                TextButton(
+                  onPressed: onRetry,
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.error,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  child: const Text('Réessayer'),
+                ),
+              StudioIconButton(
                 icon: Icons.close_rounded,
                 tooltip: 'Fermer',
-                size: 42,
-                iconSize: 17,
+                semanticLabel: 'Fermer le message d’erreur',
                 foreground: colors.error,
-                background: Colors.transparent,
-                borderColor: colors.error.withValues(alpha: 0.35),
+                iconSize: 18,
                 onPressed: onDismiss,
               ),
             ],
@@ -521,10 +569,6 @@ class _ErrorBanner extends StatelessWidget {
     );
   }
 }
-
-// ---------------------------------------------------------------------------
-// Bannière de reconnexion automatique
-// ---------------------------------------------------------------------------
 
 class _ReconnectBanner extends StatelessWidget {
   const _ReconnectBanner({
@@ -541,19 +585,25 @@ class _ReconnectBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final label = resumable
-        ? 'Reprise de session en cours ($attempt/$maxAttempts)…'
-        : 'Reconnexion en cours ($attempt/$maxAttempts)…';
+        ? 'Reprise de session ($attempt/$maxAttempts)…'
+        : 'Reconnexion ($attempt/$maxAttempts)…';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpace.lg,
+        0,
+        AppSpace.lg,
+        AppSpace.md,
+      ),
       child: Semantics(
         liveRegion: true,
-        child: AuroraPanel(
-          radius: 22,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          blurred: false,
-          shadow: false,
-          tint: colors.accentSoft,
-          glowColor: colors.spectrumMid,
+        child: StudioSurface(
+          radius: AppRadius.md,
+          color: colors.accentSoft,
+          borderColor: colors.accent.withValues(alpha: 0.25),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpace.md,
+            vertical: AppSpace.md,
+          ),
           child: Row(
             children: [
               SizedBox(
@@ -564,16 +614,15 @@ class _ReconnectBanner extends StatelessWidget {
                   color: colors.accent,
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: AppSpace.md),
               Expanded(
                 child: Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppText.bodySmall.copyWith(
-                    color: colors.ink,
-                    fontSize: 12.6,
-                    fontWeight: FontWeight.w600,
+                  style: AppText.label.copyWith(
+                    color: colors.accent,
+                    fontSize: 13,
                   ),
                 ),
               ),
@@ -586,7 +635,7 @@ class _ReconnectBanner extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Dock inférieur : micro + saisie
+// Bottom Dock (Thumb-Zone Ergonomics)
 // ---------------------------------------------------------------------------
 
 class _BottomDock extends StatelessWidget {
@@ -595,6 +644,7 @@ class _BottomDock extends StatelessWidget {
     required this.connected,
     required this.connecting,
     required this.model,
+    required this.voice,
     required this.onToggle,
     required this.amplitude,
     required this.composer,
@@ -604,6 +654,7 @@ class _BottomDock extends StatelessWidget {
   final bool connected;
   final bool connecting;
   final String model;
+  final String voice;
   final VoidCallback onToggle;
   final ValueListenable<double> amplitude;
   final Widget composer;
@@ -614,40 +665,60 @@ class _BottomDock extends StatelessWidget {
     final reduced = MediaQuery.disableAnimationsOf(context);
 
     if (connected) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(child: composer),
-            const SizedBox(width: 8),
-            MicKey(
-              onToggle: onToggle,
-              isActive: true,
-              isConnecting: false,
-              amplitude: amplitude,
-              size: 54,
-            ),
-          ],
+      return ColoredBox(
+        color: colors.background,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpace.lg,
+            AppSpace.sm,
+            AppSpace.sm,
+            AppSpace.sm,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(child: composer),
+              const SizedBox(width: AppSpace.xs),
+              MicKey(
+                onToggle: onToggle,
+                isActive: true,
+                isConnecting: false,
+                amplitude: amplitude,
+                size: 54,
+              ),
+            ],
+          ),
         ),
       );
     }
 
-    final (label, labelColor) = switch (state) {
-      LiveSessionUiState.connecting => ('Connexion en cours…', colors.inkSoft),
-      LiveSessionUiState.error => ('Réessayer', colors.error),
-      _ => ('Touchez pour parler', colors.ink),
+    final (label, sublabel, labelColor) = switch (state) {
+      LiveSessionUiState.connecting => (
+        'Connexion en cours…',
+        'Touchez pour annuler',
+        colors.ink,
+      ),
+      LiveSessionUiState.error => (
+        'Réessayer',
+        'Vérifiez votre clé ou le réseau',
+        colors.error,
+      ),
+      _ => (
+        'Touchez pour parler',
+        '$voice · Micro en direct',
+        colors.ink,
+      ),
     };
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
-      child: AuroraPanel(
-        radius: 30,
-        padding: const EdgeInsets.fromLTRB(18, 8, 8, 8),
-        blurred: true,
-        glowColor: state == LiveSessionUiState.error
-            ? colors.error
-            : colors.spectrumMid,
+    return ColoredBox(
+      color: colors.background,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpace.xl,
+          AppSpace.xs,
+          AppSpace.md,
+          AppSpace.xs,
+        ),
         child: Row(
           children: [
             Expanded(
@@ -658,64 +729,37 @@ class _BottomDock extends StatelessWidget {
                   AnimatedSwitcher(
                     duration: reduced ? Duration.zero : AppMotion.fast,
                     switchInCurve: AppMotion.enter,
-                    transitionBuilder: (child, animation) => FadeTransition(
-                      opacity: animation,
-                      child: SlideTransition(
-                        position: Tween(
-                          begin: const Offset(0, 0.25),
-                          end: Offset.zero,
-                        ).animate(animation),
-                        child: child,
-                      ),
-                    ),
-                    child: Text(
-                      label,
+                    child: Align(
                       key: ValueKey(label),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.label.copyWith(
-                        color: labelColor,
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.2,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.title.copyWith(
+                          color: labelColor,
+                          fontSize: 15.5,
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Container(
-                        width: 5,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: colors.accentBright,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          'Assistant vocal · $model',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.caption.copyWith(
-                            color: colors.inkMuted,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 2),
+                  Text(
+                    sublabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.caption.copyWith(color: colors.inkMuted),
                   ),
                 ],
               ),
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: AppSpace.sm),
             MicKey(
               onToggle: onToggle,
               isActive: false,
               isConnecting: connecting,
               amplitude: amplitude,
-              size: 66,
+              size: 62,
             ),
           ],
         ),
@@ -773,107 +817,60 @@ class _ComposerState extends State<_Composer> {
     final colors = AppColors.of(context);
     final canSend = widget.enabled && _hasText;
 
-    return AuroraPanel(
-      radius: 28,
-      padding: const EdgeInsets.only(left: 16, right: 5),
-      blurred: true,
-      glowColor: colors.spectrumMid,
-      child: SizedBox(
-        height: 52,
-        child: Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: widget.controller,
-                enabled: widget.enabled,
-                style: AppText.input.copyWith(color: colors.ink),
-                cursorColor: colors.accent,
-                textInputAction: TextInputAction.send,
-                textCapitalization: TextCapitalization.sentences,
-                onSubmitted: (_) => widget.onSend(),
-                decoration: InputDecoration(
-                  hintText: 'Écrire à Gemini…',
-                  hintStyle: AppText.input.copyWith(
-                    color: colors.inkMuted,
-                    fontWeight: FontWeight.w400,
-                  ),
-                  filled: false,
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 14),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  disabledBorder: InputBorder.none,
-                ),
+    return Container(
+      height: 52,
+      decoration: BoxDecoration(
+        color: colors.surfaceRaised,
+        borderRadius: BorderRadius.circular(AppRadius.full),
+        border: Border.all(color: colors.border),
+      ),
+      padding: const EdgeInsets.only(left: AppSpace.lg, right: 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: widget.controller,
+              enabled: widget.enabled,
+              style: AppText.input.copyWith(color: colors.ink),
+              cursorColor: colors.accent,
+              textInputAction: TextInputAction.send,
+              textCapitalization: TextCapitalization.sentences,
+              onSubmitted: (_) => widget.onSend(),
+              decoration: InputDecoration(
+                hintText: 'Écrire à Gemini…',
+                hintStyle: AppText.input.copyWith(color: colors.inkMuted),
+                filled: false,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                disabledBorder: InputBorder.none,
               ),
             ),
-            const SizedBox(width: 4),
-            _SendButton(enabled: canSend, onTap: widget.onSend),
-          ],
-        ),
+          ),
+          StudioIconButton(
+            icon: Icons.arrow_upward_rounded,
+            tooltip: 'Envoyer',
+            semanticLabel: 'Envoyer le message',
+            iconSize: 18,
+            size: 48,
+            background: canSend ? colors.ink : Colors.transparent,
+            foreground: canSend ? colors.background : colors.inkMuted,
+            onPressed: canSend ? widget.onSend : null,
+          ),
+        ],
       ),
     );
   }
 }
 
-class _SendButton extends StatelessWidget {
-  const _SendButton({required this.enabled, required this.onTap});
-
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      label: 'Envoyer le message',
-      child: ExcludeSemantics(
-        child: Tooltip(
-          message: 'Envoyer',
-          excludeFromSemantics: true,
-          child: AnimatedContainer(
-            duration: AppMotion.micro,
-            curve: AppMotion.emphasized,
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: enabled ? colors.auroraGradient : null,
-              color: enabled ? null : colors.surfaceRaised,
-              border: Border.all(
-                color: enabled
-                    ? Colors.white.withValues(alpha: 0.5)
-                    : colors.border,
-              ),
-              boxShadow: [
-                if (enabled)
-                  BoxShadow(
-                    color: colors.spectrumMid.withValues(alpha: 0.45),
-                    blurRadius: 16,
-                    spreadRadius: -3,
-                    offset: const Offset(0, 6),
-                  ),
-              ],
-            ),
-            child: Material(
-              color: Colors.transparent,
-              shape: const CircleBorder(),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: enabled ? onTap : null,
-                child: Icon(
-                  Icons.arrow_upward_rounded,
-                  size: 20,
-                  color: enabled ? colors.onAccent : colors.inkMuted,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+String _formatDuration(Duration d) {
+  final minutes = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+  final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+  final hours = d.inHours;
+  if (hours > 0) {
+    return '$hours:$minutes:$seconds';
   }
+  return '$minutes:$seconds';
 }

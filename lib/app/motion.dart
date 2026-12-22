@@ -1,42 +1,37 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Mouvement « Éclat » : fluide, céleste, jamais bondissant.
+/// Restrained, settling motion grammar for "Diapason".
 ///
-/// Toutes les animations respectent `MediaQuery.disableAnimationsOf` : les
-/// entrées arrivent directement à leur état final et les orbes se figent.
+/// Short durations keep interactions feeling crisp and physical without
+/// competing with real-time voice audio. All transitions respect
+/// `MediaQuery.disableAnimationsOf`.
 abstract final class AppMotion {
-  /// Courbe d'entrée douce et assurée (proche d'un ease-out quint).
-  static const Curve enter = Cubic(0.22, 1.0, 0.36, 1.0);
+  /// Settling curve for entrances and state changes (no overshoot).
+  static const Curve enter = Cubic(0.2, 0.0, 0.0, 1.0);
 
-  /// Courbe de sortie / déplacement court.
-  static const Curve exit = Cubic(0.4, 0.0, 0.2, 1.0);
+  /// Crisp acceleration for exits.
+  static const Curve exit = Cubic(0.3, 0.0, 1.0, 1.0);
 
-  /// Courbe des interactions (pressions, sélections).
+  /// Tactile curve for presses, toggles, and selections.
   static const Curve emphasized = Cubic(0.2, 0.0, 0.0, 1.0);
 
-  /// Courbe céleste, légèrement plus ample, pour les grands titres.
-  static const Curve celestial = Cubic(0.16, 0.84, 0.24, 1.0);
+  static const Duration micro = Duration(milliseconds: 140);
+  static const Duration fast = Duration(milliseconds: 220);
+  static const Duration medium = Duration(milliseconds: 320);
+  static const Duration page = Duration(milliseconds: 360);
+  static const Duration staggerStep = Duration(milliseconds: 45);
+  static const Duration reveal = Duration(milliseconds: 360);
 
-  static const Duration micro = Duration(milliseconds: 180);
-  static const Duration fast = Duration(milliseconds: 280);
-  static const Duration medium = Duration(milliseconds: 420);
-  static const Duration slow = Duration(milliseconds: 640);
-  static const Duration page = Duration(milliseconds: 460);
-  static const Duration staggerStep = Duration(milliseconds: 65);
-  static const Duration reveal = Duration(milliseconds: 640);
-
-  /// Transition de page : fondu + glissement vertical + très léger zoom.
+  /// Quiet, modern page transition: short cross-fade with gentle horizontal
+  /// settle and zero heavy zoom.
   static PageTransitionsTheme pageTransitions() => PageTransitionsTheme(
     builders: {
       for (final platform in TargetPlatform.values)
-        platform: const _EclatPageTransition(),
+        platform: const _DiapasonPageTransition(),
     },
   );
 
-  /// Entrée échelonnée : chaque enfant démarre avec `index * step` de retard.
-  ///
-  /// Un seul [AnimationController] porte le délai et le mouvement via un
-  /// [Interval] : aucun [Timer] en attente, donc aucun test qui fuit.
+  /// Single-controller staggered entrance (no pending timers in tests).
   static Widget staggered({
     required int index,
     required Widget child,
@@ -69,7 +64,6 @@ class _StaggerEntranceState extends State<_StaggerEntrance>
   );
   late final Animation<double> _curved;
   late final Animation<Offset> _slide;
-  late final Animation<double> _scale;
   bool _started = false;
 
   @override
@@ -81,10 +75,9 @@ class _StaggerEntranceState extends State<_StaggerEntrance>
       curve: Interval(begin, 1.0, curve: AppMotion.enter),
     );
     _slide = Tween(
-      begin: const Offset(0, 0.085),
+      begin: const Offset(0, 0.04),
       end: Offset.zero,
     ).animate(_curved);
-    _scale = Tween(begin: 0.975, end: 1.0).animate(_curved);
   }
 
   @override
@@ -108,15 +101,12 @@ class _StaggerEntranceState extends State<_StaggerEntrance>
   @override
   Widget build(BuildContext context) => FadeTransition(
     opacity: _curved,
-    child: SlideTransition(
-      position: _slide,
-      child: ScaleTransition(scale: _scale, child: widget.child),
-    ),
+    child: SlideTransition(position: _slide, child: widget.child),
   );
 }
 
-class _EclatPageTransition extends PageTransitionsBuilder {
-  const _EclatPageTransition();
+class _DiapasonPageTransition extends PageTransitionsBuilder {
+  const _DiapasonPageTransition();
 
   @override
   Widget buildTransitions<T>(
@@ -126,6 +116,9 @@ class _EclatPageTransition extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return child;
+    }
     final curved = CurvedAnimation(
       parent: animation,
       curve: AppMotion.enter,
@@ -139,16 +132,14 @@ class _EclatPageTransition extends PageTransitionsBuilder {
       opacity: curved,
       child: SlideTransition(
         position: Tween(
-          begin: const Offset(0.06, 0.025),
+          begin: const Offset(0.035, 0),
           end: Offset.zero,
         ).animate(curved),
-        child: ScaleTransition(
-          scale: Tween(begin: 0.975, end: 1.0).animate(curved),
-          child: FadeTransition(
-            opacity: ReverseAnimation(secondary)
-                .drive(Tween(begin: 0.82, end: 1.0)),
-            child: child,
+        child: FadeTransition(
+          opacity: ReverseAnimation(secondary).drive(
+            Tween(begin: 0.9, end: 1.0),
           ),
+          child: child,
         ),
       ),
     );

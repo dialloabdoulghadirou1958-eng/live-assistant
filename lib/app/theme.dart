@@ -2,61 +2,92 @@ import 'package:material_ui/material_ui.dart';
 
 import 'motion.dart';
 
-/// Familles embarquées (SIL Open Font License, voir assets/fonts/OFL-*.txt).
+/// Bundled font families (SIL Open Font License — see assets/fonts/OFL-*.txt).
 abstract final class AppFonts {
   static const display = 'InstrumentSerif';
   static const sans = 'PlusJakartaSans';
 }
 
-/// Styles partagés de la direction « Éclat ».
+/// 4dp / 8dp spatial scale for the "Diapason" design system.
+abstract final class AppSpace {
+  static const double xxs = 2;
+  static const double xs = 4;
+  static const double sm = 8;
+  static const double md = 12;
+  static const double lg = 16;
+  static const double xl = 20;
+  static const double xxl = 24;
+  static const double section = 28;
+  static const double hero = 40;
+}
+
+/// Corner radius scale respecting nested radius math (r_inner = r_outer - pad).
+abstract final class AppRadius {
+  static const double xs = 6;
+  static const double sm = 10;
+  static const double md = 14;
+  static const double lg = 20;
+  static const double xl = 28;
+  static const double full = 999;
+}
+
+/// Typographic styles for "Diapason".
 ///
-/// Les styles ne fixent pas de couleur : chaque texte reçoit la sienne depuis
-/// [AppColors] pour rester lisible en clair comme en sombre.
+/// Colors are intentionally omitted here and supplied from [AppColors] so
+/// every style stays legible across light and dark surfaces.
 abstract final class AppText {
   static const display = TextStyle(
     fontFamily: AppFonts.display,
-    fontSize: 60,
-    height: 0.95,
-    letterSpacing: -0.8,
+    fontSize: 54,
+    height: 0.98,
+    letterSpacing: -0.6,
     fontWeight: FontWeight.w400,
   );
 
   static const displayItalic = TextStyle(
     fontFamily: AppFonts.display,
-    fontSize: 60,
-    height: 0.98,
-    letterSpacing: -0.5,
+    fontSize: 54,
+    height: 1.0,
+    letterSpacing: -0.4,
     fontStyle: FontStyle.italic,
     fontWeight: FontWeight.w400,
   );
 
   static const headline = TextStyle(
     fontFamily: AppFonts.display,
-    fontSize: 34,
-    height: 1.05,
-    letterSpacing: -0.4,
+    fontSize: 30,
+    height: 1.08,
+    letterSpacing: -0.3,
     fontWeight: FontWeight.w400,
   );
 
   static const screenTitle = TextStyle(
     fontFamily: AppFonts.sans,
-    fontSize: 26,
-    height: 1.15,
-    letterSpacing: -0.8,
-    fontWeight: FontWeight.w700,
+    fontSize: 20,
+    height: 1.2,
+    letterSpacing: -0.45,
+    fontWeight: FontWeight.w600,
+  );
+
+  static const sectionTitle = TextStyle(
+    fontFamily: AppFonts.sans,
+    fontSize: 13,
+    height: 1.3,
+    letterSpacing: -0.1,
+    fontWeight: FontWeight.w600,
   );
 
   static const title = TextStyle(
     fontFamily: AppFonts.sans,
-    fontSize: 16,
+    fontSize: 15,
     height: 1.3,
-    letterSpacing: -0.2,
+    letterSpacing: -0.15,
     fontWeight: FontWeight.w600,
   );
 
   static const body = TextStyle(
     fontFamily: AppFonts.sans,
-    fontSize: 15.5,
+    fontSize: 15,
     height: 1.5,
     letterSpacing: -0.05,
     fontWeight: FontWeight.w400,
@@ -77,28 +108,28 @@ abstract final class AppText {
     fontWeight: FontWeight.w600,
   );
 
-  static const eyebrow = TextStyle(
-    fontFamily: AppFonts.sans,
-    fontSize: 10.5,
-    height: 1.2,
-    letterSpacing: 1.7,
-    fontWeight: FontWeight.w700,
-  );
-
   static const button = TextStyle(
     fontFamily: AppFonts.sans,
-    fontSize: 15.5,
+    fontSize: 14.5,
     height: 1.2,
     letterSpacing: -0.1,
-    fontWeight: FontWeight.w700,
+    fontWeight: FontWeight.w600,
   );
 
   static const caption = TextStyle(
     fontFamily: AppFonts.sans,
-    fontSize: 11.5,
-    height: 1.3,
-    letterSpacing: 0.1,
+    fontSize: 12,
+    height: 1.35,
+    letterSpacing: 0.05,
     fontWeight: FontWeight.w500,
+  );
+
+  static const eyebrow = TextStyle(
+    fontFamily: AppFonts.sans,
+    fontSize: 11,
+    height: 1.25,
+    letterSpacing: 0.9,
+    fontWeight: FontWeight.w600,
   );
 
   static const input = TextStyle(
@@ -106,23 +137,34 @@ abstract final class AppText {
     fontSize: 15,
     height: 1.4,
     letterSpacing: -0.05,
-    fontWeight: FontWeight.w500,
+    fontWeight: FontWeight.w400,
+  );
+
+  /// Tabular numeric style for timers, latencies (ms), scores, and timestamps.
+  static const mono = TextStyle(
+    fontFamily: AppFonts.sans,
+    fontSize: 13,
+    height: 1.35,
+    letterSpacing: 0.1,
+    fontWeight: FontWeight.w600,
+    fontFeatures: [FontFeature.tabularFigures()],
   );
 }
 
-/// Tokens sémantiques du thème « Éclat ».
+/// Semantic color tokens for the "Diapason" acoustic instrument identity.
 ///
-/// Une nuit cosmique en mode sombre, une porcelaine lilas en mode clair ; un
-/// prisme cyan → périanthère → rose porte l'énergie vocale, réchauffé en or
-/// et abricot quand Gemini parle. Tous les textes respectent un contraste
-/// WCAG AA sur leur fond cible.
+/// Strict 60-30-10 discipline:
+/// - Light ("Atelier"): warm alabaster paper (#F7F6F3), crisp white surfaces,
+///   carbon ink (#141413), acoustic verdigris (#0E6B5E), studio amber (#9E4B15).
+/// - Dark ("Obsidienne"): matte charcoal (#0E0F10), graphite surfaces,
+///   alabaster ink (#F2F1EE), mineral jade (#3AB8A4), warm amber (#E69148).
+///
+/// Every foreground/background text pairing satisfies WCAG AA (>= 4.5:1).
 @immutable
 class AppColors extends ThemeExtension<AppColors> {
   const AppColors({
     required this.background,
-    required this.backgroundAlt,
     required this.surface,
-    required this.surfaceGlass,
     required this.surfaceRaised,
     required this.border,
     required this.borderStrong,
@@ -130,12 +172,11 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.inkSoft,
     required this.inkMuted,
     required this.accent,
-    required this.accentBright,
-    required this.spectrumMid,
-    required this.accentAlt,
-    required this.gold,
-    required this.onAccent,
     required this.accentSoft,
+    required this.onAccent,
+    required this.speaking,
+    required this.speakingSoft,
+    required this.onSpeaking,
     required this.success,
     required this.successSoft,
     required this.error,
@@ -145,21 +186,9 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.brightness,
   });
 
-  /// Fond général de l'application.
   final Color background;
-
-  /// Second ton du fond, utilisé par les dégradés et voiles.
-  final Color backgroundAlt;
-
-  /// Surface solide (fiches, feuilles modales).
   final Color surface;
-
-  /// Surface translucide (verre dépoli, cartes, bulles).
-  final Color surfaceGlass;
-
-  /// Surface haute (champs de saisie, tuiles d'icône).
   final Color surfaceRaised;
-
   final Color border;
   final Color borderStrong;
 
@@ -167,124 +196,72 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color inkSoft;
   final Color inkMuted;
 
-  /// Accent lisible utilisé pour le texte et les icônes.
+  /// Primary brand accent (acoustic verdigris / mineral jade) — listening & CTA.
   final Color accent;
-
-  /// Première couleur du prisme vocal (cyan lumineux).
-  final Color accentBright;
-
-  /// Cœur du prisme vocal (périanthère électrique).
-  final Color spectrumMid;
-
-  /// Fin du prisme vocal (rose aura).
-  final Color accentAlt;
-
-  /// Or solaire, utilisé quand Gemini répond et pour les accents chauds.
-  final Color gold;
-
-  /// Encre sombre posée sur le prisme (contraste > 5:1).
+  final Color accentSoft;
   final Color onAccent;
 
-  /// Teinte douce de l'accent (badges, tuiles, sélection).
-  final Color accentSoft;
+  /// Model speaking accent (studio amber / warm brass).
+  final Color speaking;
+  final Color speakingSoft;
+  final Color onSpeaking;
 
   final Color success;
   final Color successSoft;
   final Color error;
   final Color errorSoft;
 
-  /// Couleur des ombres portées douces.
   final Color shadow;
-
-  /// Voile des feuilles modales / dialogues.
   final Color scrim;
-
   final Brightness brightness;
 
   bool get isDark => brightness == Brightness.dark;
 
-  /// Dégradé signature : cyan → périanthère → rose.
-  LinearGradient get auroraGradient => LinearGradient(
-    colors: [accentBright, spectrumMid, accentAlt],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-  );
-
-  /// Dégradé signature à l'horizontale (jauges, filets, soulignements).
-  LinearGradient get auroraLine =>
-      LinearGradient(colors: [accentBright, spectrumMid, accentAlt]);
-
-  /// Dégradé chaleureux quand la voix de Gemini est active.
-  LinearGradient get warmGradient => LinearGradient(
-    colors: [gold, const Color(0xFFFF9B73), accentAlt],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-  );
-
-  /// Dégradé lisible pour les grands titres en texte plein.
-  LinearGradient get spectrumTextGradient => isDark
-      ? LinearGradient(
-          colors: [accentBright, spectrumMid, accentAlt],
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-        )
-      : const LinearGradient(
-          colors: [Color(0xFF4C3FE0), Color(0xFF8A3CF5), Color(0xFFD13C8F)],
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-        );
-
   static const light = AppColors(
-    background: Color(0xFFF4F2FC),
-    backgroundAlt: Color(0xFFEAE7FB),
+    background: Color(0xFFF7F6F3),
     surface: Color(0xFFFFFFFF),
-    surfaceGlass: Color(0xE8FFFFFF),
-    surfaceRaised: Color(0xFFEEEBF9),
-    border: Color(0x1F2A2466),
-    borderStrong: Color(0x3D2A2466),
-    ink: Color(0xFF16132E),
-    inkSoft: Color(0xFF57527A),
-    inkMuted: Color(0xFF6E6991),
-    accent: Color(0xFF5246E5),
-    accentBright: Color(0xFF36D6CB),
-    spectrumMid: Color(0xFF6F7BFF),
-    accentAlt: Color(0xFFFF9CD6),
-    gold: Color(0xFFFFC466),
-    onAccent: Color(0xFF0E0B2A),
-    accentSoft: Color(0xFFE6E3FF),
-    success: Color(0xFF0B8C6B),
-    successSoft: Color(0xFFDDF8EF),
-    error: Color(0xFFC42F5C),
-    errorSoft: Color(0xFFFFE4EC),
-    shadow: Color(0xFF241B6E),
-    scrim: Color(0x3315103A),
+    surfaceRaised: Color(0xFFEFECE6),
+    border: Color(0xFFE2DDD4),
+    borderStrong: Color(0xFFC7BFB1),
+    ink: Color(0xFF141413),
+    inkSoft: Color(0xFF52504B),
+    inkMuted: Color(0xFF69665F),
+    accent: Color(0xFF0E6B5E),
+    accentSoft: Color(0xFFE3EFED),
+    onAccent: Color(0xFFFFFFFF),
+    speaking: Color(0xFF9E4B15),
+    speakingSoft: Color(0xFFF8ECE3),
+    onSpeaking: Color(0xFFFFFFFF),
+    success: Color(0xFF0E6B5E),
+    successSoft: Color(0xFFE3EFED),
+    error: Color(0xFFB42318),
+    errorSoft: Color(0xFFFCECEB),
+    shadow: Color(0xFF141413),
+    scrim: Color(0x47141413),
     brightness: Brightness.light,
   );
 
   static const dark = AppColors(
-    background: Color(0xFF060816),
-    backgroundAlt: Color(0xFF0C0F26),
-    surface: Color(0xFF10142C),
-    surfaceGlass: Color(0xD110142C),
-    surfaceRaised: Color(0xFF191E3B),
-    border: Color(0x26FFFFFF),
-    borderStrong: Color(0x47FFFFFF),
-    ink: Color(0xFFF5F3FF),
-    inkSoft: Color(0xFFB9B5DE),
-    inkMuted: Color(0xFF8F8AB9),
-    accent: Color(0xFFB4AEFF),
-    accentBright: Color(0xFF5DE8DD),
-    spectrumMid: Color(0xFF8D91FF),
-    accentAlt: Color(0xFFFF9BD8),
-    gold: Color(0xFFFFD27A),
-    onAccent: Color(0xFF0A0B22),
-    accentSoft: Color(0xFF242352),
-    success: Color(0xFF6BF0C0),
-    successSoft: Color(0xFF10302C),
-    error: Color(0xFFFF8AB0),
-    errorSoft: Color(0xFF3B1731),
+    background: Color(0xFF0E0F10),
+    surface: Color(0xFF17181A),
+    surfaceRaised: Color(0xFF222427),
+    border: Color(0xFF2C2F33),
+    borderStrong: Color(0xFF40444B),
+    ink: Color(0xFFF2F1EE),
+    inkSoft: Color(0xFFB0AEA8),
+    inkMuted: Color(0xFF8C8A83),
+    accent: Color(0xFF3AB8A4),
+    accentSoft: Color(0xFF142E2A),
+    onAccent: Color(0xFF071B18),
+    speaking: Color(0xFFE69148),
+    speakingSoft: Color(0xFF2E2014),
+    onSpeaking: Color(0xFF211206),
+    success: Color(0xFF3AB8A4),
+    successSoft: Color(0xFF142E2A),
+    error: Color(0xFFF06A5E),
+    errorSoft: Color(0xFF331917),
     shadow: Color(0xFF000000),
-    scrim: Color(0xA6020312),
+    scrim: Color(0x99000000),
     brightness: Brightness.dark,
   );
 
@@ -295,9 +272,7 @@ class AppColors extends ThemeExtension<AppColors> {
   @override
   AppColors copyWith({
     Color? background,
-    Color? backgroundAlt,
     Color? surface,
-    Color? surfaceGlass,
     Color? surfaceRaised,
     Color? border,
     Color? borderStrong,
@@ -305,12 +280,11 @@ class AppColors extends ThemeExtension<AppColors> {
     Color? inkSoft,
     Color? inkMuted,
     Color? accent,
-    Color? accentBright,
-    Color? spectrumMid,
-    Color? accentAlt,
-    Color? gold,
-    Color? onAccent,
     Color? accentSoft,
+    Color? onAccent,
+    Color? speaking,
+    Color? speakingSoft,
+    Color? onSpeaking,
     Color? success,
     Color? successSoft,
     Color? error,
@@ -320,9 +294,7 @@ class AppColors extends ThemeExtension<AppColors> {
     Brightness? brightness,
   }) => AppColors(
     background: background ?? this.background,
-    backgroundAlt: backgroundAlt ?? this.backgroundAlt,
     surface: surface ?? this.surface,
-    surfaceGlass: surfaceGlass ?? this.surfaceGlass,
     surfaceRaised: surfaceRaised ?? this.surfaceRaised,
     border: border ?? this.border,
     borderStrong: borderStrong ?? this.borderStrong,
@@ -330,12 +302,11 @@ class AppColors extends ThemeExtension<AppColors> {
     inkSoft: inkSoft ?? this.inkSoft,
     inkMuted: inkMuted ?? this.inkMuted,
     accent: accent ?? this.accent,
-    accentBright: accentBright ?? this.accentBright,
-    spectrumMid: spectrumMid ?? this.spectrumMid,
-    accentAlt: accentAlt ?? this.accentAlt,
-    gold: gold ?? this.gold,
-    onAccent: onAccent ?? this.onAccent,
     accentSoft: accentSoft ?? this.accentSoft,
+    onAccent: onAccent ?? this.onAccent,
+    speaking: speaking ?? this.speaking,
+    speakingSoft: speakingSoft ?? this.speakingSoft,
+    onSpeaking: onSpeaking ?? this.onSpeaking,
     success: success ?? this.success,
     successSoft: successSoft ?? this.successSoft,
     error: error ?? this.error,
@@ -350,9 +321,7 @@ class AppColors extends ThemeExtension<AppColors> {
     if (other is! AppColors) return this;
     return AppColors(
       background: Color.lerp(background, other.background, t)!,
-      backgroundAlt: Color.lerp(backgroundAlt, other.backgroundAlt, t)!,
       surface: Color.lerp(surface, other.surface, t)!,
-      surfaceGlass: Color.lerp(surfaceGlass, other.surfaceGlass, t)!,
       surfaceRaised: Color.lerp(surfaceRaised, other.surfaceRaised, t)!,
       border: Color.lerp(border, other.border, t)!,
       borderStrong: Color.lerp(borderStrong, other.borderStrong, t)!,
@@ -360,12 +329,11 @@ class AppColors extends ThemeExtension<AppColors> {
       inkSoft: Color.lerp(inkSoft, other.inkSoft, t)!,
       inkMuted: Color.lerp(inkMuted, other.inkMuted, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
-      accentBright: Color.lerp(accentBright, other.accentBright, t)!,
-      spectrumMid: Color.lerp(spectrumMid, other.spectrumMid, t)!,
-      accentAlt: Color.lerp(accentAlt, other.accentAlt, t)!,
-      gold: Color.lerp(gold, other.gold, t)!,
-      onAccent: Color.lerp(onAccent, other.onAccent, t)!,
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
+      onAccent: Color.lerp(onAccent, other.onAccent, t)!,
+      speaking: Color.lerp(speaking, other.speaking, t)!,
+      speakingSoft: Color.lerp(speakingSoft, other.speakingSoft, t)!,
+      onSpeaking: Color.lerp(onSpeaking, other.onSpeaking, t)!,
       success: Color.lerp(success, other.success, t)!,
       successSoft: Color.lerp(successSoft, other.successSoft, t)!,
       error: Color.lerp(error, other.error, t)!,
@@ -377,9 +345,9 @@ class AppColors extends ThemeExtension<AppColors> {
   }
 }
 
-/// Thème « Éclat » : surfaces en verre lumineux, prisme cyan/rose, or solaire.
+/// Material 3 theme builder for "Diapason".
 abstract final class AppTheme {
-  static const seed = Color(0xFF6F7BFF);
+  static const seed = Color(0xFF0E6B5E);
 
   static ThemeData light() => _build(AppColors.light);
 
@@ -389,19 +357,19 @@ abstract final class AppTheme {
     final scheme = ColorScheme(
       brightness: c.brightness,
       primary: c.accent,
-      onPrimary: c.isDark ? c.onAccent : Colors.white,
+      onPrimary: c.onAccent,
       primaryContainer: c.accentSoft,
       onPrimaryContainer: c.ink,
       secondary: c.ink,
       onSecondary: c.background,
-      secondaryContainer: c.accentSoft,
+      secondaryContainer: c.surfaceRaised,
       onSecondaryContainer: c.ink,
-      tertiary: c.gold,
-      onTertiary: c.onAccent,
-      tertiaryContainer: c.accentSoft,
+      tertiary: c.speaking,
+      onTertiary: c.onSpeaking,
+      tertiaryContainer: c.speakingSoft,
       onTertiaryContainer: c.ink,
       error: c.error,
-      onError: c.isDark ? c.onAccent : Colors.white,
+      onError: c.isDark ? const Color(0xFF2B0B08) : Colors.white,
       errorContainer: c.errorSoft,
       onErrorContainer: c.error,
       surface: c.surface,
@@ -409,7 +377,7 @@ abstract final class AppTheme {
       surfaceContainerHighest: c.surfaceRaised,
       surfaceContainerHigh: c.surface,
       surfaceContainer: c.surface,
-      surfaceContainerLow: c.surfaceGlass,
+      surfaceContainerLow: c.surface,
       surfaceContainerLowest: c.background,
       onSurfaceVariant: c.inkSoft,
       outline: c.borderStrong,
@@ -418,7 +386,7 @@ abstract final class AppTheme {
       scrim: c.scrim,
       inverseSurface: c.ink,
       onInverseSurface: c.background,
-      inversePrimary: c.accentAlt,
+      inversePrimary: c.accent,
       surfaceTint: Colors.transparent,
     );
 
@@ -430,21 +398,22 @@ abstract final class AppTheme {
       canvasColor: c.background,
       fontFamily: AppFonts.sans,
       splashFactory: InkSparkle.splashFactory,
-      splashColor: c.accent.withValues(alpha: 0.12),
-      highlightColor: c.ink.withValues(alpha: 0.04),
-      hoverColor: c.ink.withValues(alpha: 0.04),
-      focusColor: c.accent.withValues(alpha: 0.14),
+      splashColor: c.ink.withValues(alpha: 0.06),
+      highlightColor: c.ink.withValues(alpha: 0.03),
+      hoverColor: c.ink.withValues(alpha: 0.035),
+      focusColor: c.accent.withValues(alpha: 0.16),
       pageTransitionsTheme: AppMotion.pageTransitions(),
       visualDensity: VisualDensity.standard,
+      materialTapTargetSize: MaterialTapTargetSize.padded,
       extensions: [c],
       textTheme: _textTheme(c),
       textSelectionTheme: TextSelectionThemeData(
         cursorColor: c.accent,
-        selectionColor: c.spectrumMid.withValues(alpha: 0.32),
+        selectionColor: c.accent.withValues(alpha: 0.24),
         selectionHandleColor: c.accent,
       ),
       appBarTheme: AppBarTheme(
-        backgroundColor: Colors.transparent,
+        backgroundColor: c.background,
         surfaceTintColor: Colors.transparent,
         foregroundColor: c.ink,
         elevation: 0,
@@ -455,11 +424,11 @@ abstract final class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: c.surfaceRaised.withValues(alpha: c.isDark ? 0.86 : 0.92),
+        fillColor: c.surfaceRaised,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 16,
+          horizontal: 14,
+          vertical: 14,
         ),
         hintStyle: AppText.input.copyWith(color: c.inkMuted),
         labelStyle: AppText.bodySmall.copyWith(color: c.inkSoft),
@@ -467,24 +436,24 @@ abstract final class AppTheme {
         prefixIconColor: c.inkMuted,
         suffixIconColor: c.inkSoft,
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           borderSide: BorderSide(color: c.border),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           borderSide: BorderSide(color: c.border),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: c.accent, width: 1.6),
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderSide: BorderSide(color: c.accent, width: 1.5),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           borderSide: BorderSide(color: c.error),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(color: c.error, width: 1.6),
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          borderSide: BorderSide(color: c.error, width: 1.5),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -494,10 +463,10 @@ abstract final class AppTheme {
           disabledBackgroundColor: c.surfaceRaised,
           disabledForegroundColor: c.inkMuted,
           elevation: 0,
-          minimumSize: const Size(48, 50),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+          minimumSize: const Size(48, 48),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(AppRadius.md),
           ),
           textStyle: AppText.button,
         ),
@@ -509,18 +478,18 @@ abstract final class AppTheme {
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           side: BorderSide(color: c.borderStrong),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(AppRadius.md),
           ),
-          textStyle: AppText.label,
+          textStyle: AppText.button,
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: c.ink,
-          minimumSize: const Size(48, 44),
+          minimumSize: const Size(48, 48),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(AppRadius.md),
           ),
           textStyle: AppText.label,
         ),
@@ -528,7 +497,7 @@ abstract final class AppTheme {
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(
           foregroundColor: c.ink,
-          minimumSize: const Size(44, 44),
+          minimumSize: const Size(48, 48),
           shape: const CircleBorder(),
         ),
       ),
@@ -540,11 +509,10 @@ abstract final class AppTheme {
         insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         contentTextStyle: AppText.bodySmall.copyWith(
           color: c.background,
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w500,
         ),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: c.border),
+          borderRadius: BorderRadius.circular(AppRadius.md),
         ),
       ),
       dialogTheme: DialogThemeData(
@@ -553,23 +521,28 @@ abstract final class AppTheme {
         barrierColor: c.scrim,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(30),
+          borderRadius: BorderRadius.circular(AppRadius.xl),
           side: BorderSide(color: c.border),
         ),
-        titleTextStyle: AppText.headline.copyWith(color: c.ink, fontSize: 30),
+        titleTextStyle: AppText.headline.copyWith(color: c.ink, fontSize: 26),
         contentTextStyle: AppText.body.copyWith(
           color: c.inkSoft,
           fontSize: 14.5,
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: Colors.transparent,
-        modalBackgroundColor: Colors.transparent,
+        backgroundColor: c.surface,
+        modalBackgroundColor: c.surface,
         surfaceTintColor: Colors.transparent,
+        dragHandleColor: c.borderStrong,
+        dragHandleSize: const Size(36, 4),
         elevation: 0,
         modalElevation: 0,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(AppRadius.xl),
+          ),
+          side: BorderSide(color: c.border),
         ),
       ),
       listTileTheme: ListTileThemeData(
@@ -585,11 +558,11 @@ abstract final class AppTheme {
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
           color: c.ink,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.sm),
         ),
         textStyle: AppText.caption.copyWith(
           color: c.background,
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w500,
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
@@ -597,7 +570,7 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           side: BorderSide(color: c.border),
         ),
       ),
@@ -606,19 +579,19 @@ abstract final class AppTheme {
 
   static TextTheme _textTheme(AppColors c) => TextTheme(
     displayLarge: AppText.display.copyWith(color: c.ink),
-    displayMedium: AppText.display.copyWith(color: c.ink, fontSize: 48),
-    displaySmall: AppText.display.copyWith(color: c.ink, fontSize: 40),
-    headlineLarge: AppText.headline.copyWith(color: c.ink, fontSize: 36),
-    headlineMedium: AppText.headline.copyWith(color: c.ink, fontSize: 30),
-    headlineSmall: AppText.screenTitle.copyWith(color: c.ink, fontSize: 24),
-    titleLarge: AppText.title.copyWith(color: c.ink, fontSize: 19),
+    displayMedium: AppText.display.copyWith(color: c.ink, fontSize: 44),
+    displaySmall: AppText.display.copyWith(color: c.ink, fontSize: 38),
+    headlineLarge: AppText.headline.copyWith(color: c.ink, fontSize: 32),
+    headlineMedium: AppText.headline.copyWith(color: c.ink, fontSize: 28),
+    headlineSmall: AppText.screenTitle.copyWith(color: c.ink, fontSize: 22),
+    titleLarge: AppText.title.copyWith(color: c.ink, fontSize: 18),
     titleMedium: AppText.title.copyWith(color: c.ink),
     titleSmall: AppText.label.copyWith(color: c.ink),
     bodyLarge: AppText.body.copyWith(color: c.ink),
     bodyMedium: AppText.body.copyWith(color: c.ink, fontSize: 14.5),
-    bodySmall: AppText.bodySmall.copyWith(color: c.inkSoft, fontSize: 12.5),
+    bodySmall: AppText.bodySmall.copyWith(color: c.inkSoft),
     labelLarge: AppText.button.copyWith(color: c.ink),
     labelMedium: AppText.label.copyWith(color: c.inkSoft),
-    labelSmall: AppText.eyebrow.copyWith(color: c.inkSoft),
+    labelSmall: AppText.eyebrow.copyWith(color: c.inkMuted),
   );
 }

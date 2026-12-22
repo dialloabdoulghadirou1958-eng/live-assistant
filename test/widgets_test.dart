@@ -12,7 +12,9 @@ import 'package:jumia/services/live_session_manager.dart';
 import 'package:jumia/services/user_settings.dart';
 import 'package:jumia/widgets/mic_key.dart';
 import 'package:jumia/widgets/status_line.dart';
+import 'package:jumia/widgets/studio_button.dart';
 import 'package:jumia/widgets/transcript_entry.dart';
+import 'package:jumia/widgets/transcript_sheet.dart';
 import 'package:jumia/widgets/voice_orb.dart';
 
 import 'fakes/fake_live_audio_service.dart';
@@ -94,7 +96,7 @@ void main() {
           ),
         ),
       );
-      // Halo spec: labels stay uppercase, Gemini in accent.
+      // Diapason spec: labels stay uppercase, Gemini in accent.
       expect(find.text('VOUS'), findsOneWidget);
       expect(find.text('GEMINI'), findsOneWidget);
       expect(find.text('Bonjour Gemini'), findsOneWidget);
@@ -145,7 +147,7 @@ void main() {
     });
   });
 
-  group('Halo layout on narrow phones (no overflow)', () {
+  group('Diapason layout on narrow phones (no overflow)', () {
     for (final mode in [ThemeMode.light, ThemeMode.dark]) {
       testWidgets('HomeScreen renders at 320x640 in $mode', (tester) async {
         _usePhoneViewport(tester, const Size(320, 640));
@@ -161,15 +163,13 @@ void main() {
         await tester.pumpWidget(
           _wrapMode(HomeScreen(manager: manager, settings: settings), mode),
         );
-        // Laisse les animations récurrentes (pulse, respiration de l'orbe)
-        // s'établir : pas de pumpAndSettle ici.
         await tester.pump(const Duration(seconds: 1));
         expect(tester.takeException(), isNull);
         expect(find.byType(StatusLine), findsOneWidget);
         expect(find.byType(MicKey), findsOneWidget);
         expect(find.text('Touchez pour parler'), findsOneWidget);
 
-        // Au repos, aucun composeur : la saisie n'apparaît qu'en session.
+        // No composer when disconnected.
         expect(find.byType(TextField), findsNothing);
 
         await tester.pumpWidget(const SizedBox.shrink());
@@ -188,14 +188,14 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.text('Paramètres'), findsOneWidget);
 
-        // Défile jusqu'au sélecteur de thème et à la section À propos.
+        // Scroll through Theme selector and About section.
         await tester.drag(find.byType(ListView), const Offset(0, -1800));
         await tester.pump();
         await tester.drag(find.byType(ListView), const Offset(0, -1800));
         await tester.pump();
         expect(tester.takeException(), isNull);
         expect(find.text('Sombre'), findsOneWidget);
-        expect(find.textContaining('gemini-4-live'), findsOneWidget);
+        expect(find.textContaining('gemini-4-live'), findsWidgets);
       });
 
       testWidgets('ApiKeySetupScreen renders at 320x640 in $mode', (
@@ -216,12 +216,69 @@ void main() {
     }
   });
 
+  group('TranscriptSheet', () {
+    testWidgets('shows empty state when no messages exist', (tester) async {
+      final settings = UserSettings(secureStore: InMemorySecureStore());
+      final audio = FakeLiveAudioService();
+      final manager = LiveSessionManager(settings: settings, audio: audio);
+      addTearDown(() async {
+        manager.dispose();
+        await audio.dispose();
+      });
+
+      await tester.pumpWidget(
+        _wrap(Scaffold(body: TranscriptSheet(manager: manager))),
+      );
+      expect(find.text('Transcription'), findsOneWidget);
+      expect(find.text('Aucune conversation en mémoire'), findsOneWidget);
+    });
+  });
+
+  group('StudioButton', () {
+    testWidgets('invokes callback when enabled and ignores taps when loading', (
+      tester,
+    ) async {
+      var taps = 0;
+      await tester.pumpWidget(
+        _wrap(
+          Scaffold(
+            body: Center(
+              child: StudioButton(
+                label: 'Continuer',
+                onPressed: () => taps++,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Continuer'));
+      expect(taps, 1);
+
+      await tester.pumpWidget(
+        _wrap(
+          Scaffold(
+            body: Center(
+              child: StudioButton(
+                label: 'Continuer',
+                loading: true,
+                onPressed: () => taps++,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Continuer'));
+      expect(taps, 1);
+    });
+  });
+
   group('AppTheme', () {
     test('provides light and dark themes with Material 3', () {
       expect(AppTheme.light().useMaterial3, isTrue);
       expect(AppTheme.dark().useMaterial3, isTrue);
       expect(AppTheme.light().colorScheme.brightness, Brightness.light);
       expect(AppTheme.dark().colorScheme.brightness, Brightness.dark);
+      expect(AppColors.light.accent, isNot(AppColors.dark.accent));
     });
   });
 }

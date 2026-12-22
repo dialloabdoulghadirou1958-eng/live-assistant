@@ -7,19 +7,21 @@ import 'package:material_ui/material_ui.dart';
 import '../app/theme.dart';
 import '../models/transcript_entry.dart' show LiveSessionUiState;
 
-/// Orbe vocale « Éclat » : un sphère de lumière liquide sertie dans un
-/// astrolabe vivant.
+/// Signature acoustic centerpiece for "Diapason".
 ///
-/// - Au repos : respiration lente, anneaux de graduation, poussière d'étoiles
-///   et mini-spectre endormi.
-/// - En écoute : le prisme cyan/périanthère s'ouvre avec l'amplitude réelle du
-///   micro, les comètes orbitales accélèrent, des ondes se propagent.
-/// - Quand Gemini parle : la palette bascule vers l'or et l'abricot, le
-///   spectre suit l'amplitude de sortie.
+/// Designed as a calm, precision instrument instead of a decorative cosmic orb:
+/// - **Disconnected**: static architectural dial with 12 cardinal ticks, dormant
+///   36-bar harmonic collar, and matte satin core. **Zero active [Ticker].**
+/// - **Connecting**: single precision sweep arc rotating around the collar with
+///   a soft phase ripple.
+/// - **Listening**: shifts to acoustic jade (`AppColors.accent`). The 36
+///   harmonic bars expand symmetrically from real `micAmplitude`.
+/// - **Model speaking**: crossfades to warm studio amber (`AppColors.speaking`)
+///   with a flowing wave envelope driven by real `outputAmplitude`.
+/// - **Error**: calm static vermilion ring break (zero panic flashing).
 ///
-/// Un seul [Ticker] anime le [CustomPaint] via un [ChangeNotifier] : aucun
-/// rebuild du widget. En mode « animations réduites », l'orbe se fige sur une
-/// composition complète et ne réagit qu'aux changements de niveau.
+/// All `Paint` objects are pre-allocated and isolated in a [RepaintBoundary] so
+/// visual feedback never competes with real-time PCM audio stability.
 class VoiceOrb extends StatefulWidget {
   const VoiceOrb({
     super.key,
@@ -30,10 +32,7 @@ class VoiceOrb extends StatefulWidget {
   });
 
   final LiveSessionUiState state;
-
-  /// Diamètre visuel total (lueur comprise).
   final double size;
-
   final ValueListenable<double>? micAmplitude;
   final ValueListenable<double>? outputAmplitude;
 
@@ -41,11 +40,13 @@ class VoiceOrb extends StatefulWidget {
   State<VoiceOrb> createState() => _VoiceOrbState();
 }
 
-class _OrbFrame extends ChangeNotifier {
-  double time = 3.6;
+class _AcousticFrame extends ChangeNotifier {
+  double time = 1.4;
   double _last = 0;
   double raw = 0;
   double level = 0;
+  double listenTarget = 0;
+  double listenMix = 0;
   double speakingTarget = 0;
   double speakingMix = 0;
   double connectingTarget = 0;
@@ -53,22 +54,38 @@ class _OrbFrame extends ChangeNotifier {
   double errorTarget = 0;
   double errorMix = 0;
 
+  bool get isSettled =>
+      (raw - level).abs() < 0.002 &&
+      (listenTarget - listenMix).abs() < 0.002 &&
+      (speakingTarget - speakingMix).abs() < 0.002 &&
+      (connectingTarget - connectingMix).abs() < 0.002 &&
+      (errorTarget - errorMix).abs() < 0.002;
+
+  void resetClock() {
+    _last = 0;
+  }
+
   void advance(double seconds) {
-    final rawDt = (seconds - _last).clamp(0.0, 0.05);
+    final rawDt = _last == 0 ? 0.016 : (seconds - _last).clamp(0.0, 0.05);
     _last = seconds;
-    final dt = rawDt == 0 ? 0.016 : rawDt;
+    final dt = rawDt <= 0 ? 0.016 : rawDt;
     time += dt;
-    level += (raw.clamp(0.0, 1.0) - level) * (1 - math.exp(-dt * 11.0));
+
+    final fastLerp = 1.0 - math.exp(-dt * 12.0);
+    final mixLerp = 1.0 - math.exp(-dt * 6.5);
+
+    level += (raw.clamp(0.0, 1.0) - level) * fastLerp;
     if (raw < 0.002 && level < 0.002) level = 0;
-    speakingMix += (speakingTarget - speakingMix) * (1 - math.exp(-dt * 5.5));
-    connectingMix +=
-        (connectingTarget - connectingMix) * (1 - math.exp(-dt * 6.0));
-    errorMix += (errorTarget - errorMix) * (1 - math.exp(-dt * 6.0));
+    listenMix += (listenTarget - listenMix) * mixLerp;
+    speakingMix += (speakingTarget - speakingMix) * mixLerp;
+    connectingMix += (connectingTarget - connectingMix) * mixLerp;
+    errorMix += (errorTarget - errorMix) * mixLerp;
     notifyListeners();
   }
 
   void snap() {
     level = raw.clamp(0.0, 1.0);
+    listenMix = listenTarget;
     speakingMix = speakingTarget;
     connectingMix = connectingTarget;
     errorMix = errorTarget;
@@ -78,18 +95,28 @@ class _OrbFrame extends ChangeNotifier {
 
 class _VoiceOrbState extends State<VoiceOrb>
     with SingleTickerProviderStateMixin {
-  final _OrbFrame _frame = _OrbFrame();
+  final _AcousticFrame _frame = _AcousticFrame();
   late final Ticker _ticker;
   bool _reduced = false;
+
+  bool get _isLiveState =>
+      widget.state == LiveSessionUiState.connecting ||
+      widget.state == LiveSessionUiState.listening ||
+      widget.state == LiveSessionUiState.modelSpeaking;
 
   @override
   void initState() {
     super.initState();
     _ticker = createTicker((elapsed) {
       _frame.advance(elapsed.inMicroseconds / 1000000.0);
+      if (!_isLiveState && _frame.isSettled && _ticker.isActive) {
+        _frame.snap();
+        _ticker.stop();
+        _frame.resetClock();
+      }
     });
     _attach();
-    _syncTargets();
+    _syncTargets(snapImmediately: true);
   }
 
   @override
@@ -109,7 +136,8 @@ class _VoiceOrbState extends State<VoiceOrb>
     if (oldWidget.state != widget.state ||
         oldWidget.micAmplitude != widget.micAmplitude ||
         oldWidget.outputAmplitude != widget.outputAmplitude) {
-      _syncTargets();
+      _syncTargets(snapImmediately: _reduced);
+      _ensureTickerState();
     }
   }
 
@@ -127,16 +155,19 @@ class _VoiceOrbState extends State<VoiceOrb>
     final mic = (widget.micAmplitude?.value ?? 0).clamp(0.0, 1.0);
     final out = (widget.outputAmplitude?.value ?? 0).clamp(0.0, 1.0);
     return switch (widget.state) {
-      LiveSessionUiState.listening => (mic * 1.18).clamp(0.0, 1.0),
+      LiveSessionUiState.listening => (mic * 1.25).clamp(0.0, 1.0),
       LiveSessionUiState.modelSpeaking =>
-        (math.max(out, mic * 0.22) * 1.15).clamp(0.0, 1.0),
-      LiveSessionUiState.connecting => 0.16,
+        (math.max(out, mic * 0.15) * 1.2).clamp(0.0, 1.0),
+      LiveSessionUiState.connecting => 0.12,
       LiveSessionUiState.disconnected || LiveSessionUiState.error => 0.0,
     };
   }
 
-  void _syncTargets() {
+  void _syncTargets({bool snapImmediately = false}) {
     _frame.raw = _readLevel();
+    _frame.listenTarget = widget.state == LiveSessionUiState.listening
+        ? 1.0
+        : 0.0;
     _frame.speakingTarget = widget.state == LiveSessionUiState.modelSpeaking
         ? 1.0
         : 0.0;
@@ -144,24 +175,41 @@ class _VoiceOrbState extends State<VoiceOrb>
         ? 1.0
         : 0.0;
     _frame.errorTarget = widget.state == LiveSessionUiState.error ? 1.0 : 0.0;
-    if (_reduced) _frame.snap();
+    if (snapImmediately) _frame.snap();
   }
 
   void _onAmplitude() {
     _frame.raw = _readLevel();
-    if (_reduced) _frame.snap();
+    if (_reduced) {
+      _frame.snap();
+    } else if (!_ticker.isActive && _isLiveState) {
+      _frame.resetClock();
+      _ticker.start();
+    }
+  }
+
+  void _ensureTickerState() {
+    if (_reduced) {
+      if (_ticker.isActive) _ticker.stop();
+      _frame.snap();
+      return;
+    }
+    final needsTick = _isLiveState || !_frame.isSettled;
+    if (needsTick && !_ticker.isActive) {
+      _frame.resetClock();
+      _ticker.start();
+    } else if (!needsTick && _ticker.isActive) {
+      _frame.snap();
+      _ticker.stop();
+      _frame.resetClock();
+    }
   }
 
   void _syncTicker() {
     final reduced = MediaQuery.disableAnimationsOf(context);
     final changed = reduced != _reduced;
     _reduced = reduced;
-    if (reduced) {
-      if (_ticker.isActive) _ticker.stop();
-      _frame.snap();
-    } else if (!_ticker.isActive) {
-      _ticker.start();
-    }
+    _ensureTickerState();
     if (changed && mounted) setState(() {});
   }
 
@@ -177,12 +225,13 @@ class _VoiceOrbState extends State<VoiceOrb>
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final label = switch (widget.state) {
-      LiveSessionUiState.disconnected => 'Orbe vocale, prête à écouter',
-      LiveSessionUiState.connecting => 'Orbe vocale, connexion en cours',
-      LiveSessionUiState.listening => 'Orbe vocale, en écoute',
-      LiveSessionUiState.modelSpeaking => 'Orbe vocale, Gemini répond',
-      LiveSessionUiState.error => 'Orbe vocale, erreur de session',
+      LiveSessionUiState.disconnected => 'Indicateur vocal, prêt à écouter',
+      LiveSessionUiState.connecting => 'Indicateur vocal, connexion en cours',
+      LiveSessionUiState.listening => 'Indicateur vocal, en écoute',
+      LiveSessionUiState.modelSpeaking => 'Indicateur vocal, Gemini répond',
+      LiveSessionUiState.error => 'Indicateur vocal, connexion interrompue',
     };
+
     return Semantics(
       image: true,
       label: label,
@@ -192,7 +241,7 @@ class _VoiceOrbState extends State<VoiceOrb>
           height: widget.size,
           child: RepaintBoundary(
             child: CustomPaint(
-              painter: _EclatOrbPainter(
+              painter: _DiapasonCorePainter(
                 frame: _frame,
                 state: widget.state,
                 colors: colors,
@@ -206,18 +255,34 @@ class _VoiceOrbState extends State<VoiceOrb>
   }
 }
 
-class _EclatOrbPainter extends CustomPainter {
-  _EclatOrbPainter({
+class _DiapasonCorePainter extends CustomPainter {
+  _DiapasonCorePainter({
     required this.frame,
     required this.state,
     required this.colors,
     required this.reducedMotion,
   }) : super(repaint: frame);
 
-  final _OrbFrame frame;
+  final _AcousticFrame frame;
   final LiveSessionUiState state;
   final AppColors colors;
   final bool reducedMotion;
+
+  // Pre-allocated paints reused across frames to avoid GC churn.
+  final Paint _ringPaint = Paint()..style = PaintingStyle.stroke;
+  final Paint _tickPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round;
+  final Paint _barPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round;
+  final Paint _arcPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round;
+  final Paint _fillPaint = Paint()..style = PaintingStyle.fill;
+  final Paint _glyphPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -225,608 +290,251 @@ class _EclatOrbPainter extends CustomPainter {
     if (s <= 0) return;
     final c = Offset(size.width / 2, size.height / 2);
     final r = s / 2;
-    final unit = s / 244.0;
-    final t = reducedMotion ? 3.6 : frame.time;
-    final dark = colors.isDark;
+    final unit = s / 240.0;
+    final t = reducedMotion ? 1.4 : frame.time;
 
-    final listening = state == LiveSessionUiState.listening;
-    final speaking = state == LiveSessionUiState.modelSpeaking;
-    final connecting = state == LiveSessionUiState.connecting;
-    final failed = state == LiveSessionUiState.error;
-    final active = listening || speaking || connecting;
-    final level = frame.level.clamp(0.0, 1.0);
-    final energy = active ? (0.18 + 0.82 * level) : 0.0;
+    final listenMix = frame.listenMix.clamp(0.0, 1.0);
     final speakingMix = frame.speakingMix.clamp(0.0, 1.0);
     final connectingMix = frame.connectingMix.clamp(0.0, 1.0);
     final errorMix = frame.errorMix.clamp(0.0, 1.0);
-
-    final breath = 0.5 + 0.5 * math.sin(t * 1.25);
-    final pulse = 0.5 + 0.5 * math.sin(t * 2.15);
-
-    Color blend(Color cool, Color warm, Color error) =>
-        Color.lerp(Color.lerp(cool, warm, speakingMix)!, error, errorMix)!;
-
-    final p0 = blend(colors.accentBright, colors.gold, colors.error);
-    final p1 = blend(colors.spectrumMid, const Color(0xFFFF8E72), colors.error);
-    final p2 = blend(colors.accentAlt, const Color(0xFFFFC08A), colors.error);
-
-    Color mix3(double v) {
-      final x = v.clamp(0.0, 1.0);
-      return x < 0.5
-          ? Color.lerp(p0, p1, x * 2)!
-          : Color.lerp(p1, p2, (x - 0.5) * 2)!;
-    }
-
-    // ---------------------------------------------------------------------
-    // 1. Bloom ambiant
-    // ---------------------------------------------------------------------
-    final bloomRadius = r * (1.0 + 0.025 * breath + 0.035 * energy);
-    canvas.drawCircle(
-      c,
-      bloomRadius,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            p0.withValues(alpha: dark ? 0.40 : 0.25),
-            p1.withValues(alpha: dark ? 0.24 : 0.14),
-            p2.withValues(alpha: dark ? 0.10 : 0.07),
-            p2.withValues(alpha: 0),
-          ],
-          stops: const [0.0, 0.42, 0.72, 1.0],
-        ).createShader(Rect.fromCircle(center: c, radius: bloomRadius)),
+    final activeMix = math.max(
+      listenMix,
+      math.max(speakingMix, connectingMix),
     );
+    final level = frame.level.clamp(0.0, 1.0);
 
-    // ---------------------------------------------------------------------
-    // 2. Orbites et comètes
-    // ---------------------------------------------------------------------
-    final orbitBase = Color.lerp(colors.ink, p1, 0.25)!;
-    final spinFactor = connecting
-        ? 1.0
-        : (speaking ? 0.72 : (listening ? 0.58 : 0.28));
-    final orbitEnergy = energy + connectingMix * 0.28;
+    // Semantic state accent interpolation (calm mineral -> jade -> amber / error).
+    Color activeColor = colors.inkMuted;
+    activeColor = Color.lerp(activeColor, colors.accent, listenMix)!;
+    activeColor = Color.lerp(activeColor, colors.accent, connectingMix * 0.85)!;
+    activeColor = Color.lerp(activeColor, colors.speaking, speakingMix)!;
+    activeColor = Color.lerp(activeColor, colors.error, errorMix)!;
 
-    _paintOrbit(
-      canvas: canvas,
-      center: c,
-      semiMajor: r * (0.925 + 0.012 * orbitEnergy),
-      semiMinor: r * (0.405 + 0.02 * orbitEnergy),
-      rotation: -0.46 + math.sin(t * 0.23) * 0.08,
-      start: t * 0.46 * spinFactor + 0.35,
-      sweep: 0.72 + 0.48 * orbitEnergy,
-      baseColor: orbitBase.withValues(
-        alpha: failed ? 0.07 : (dark ? 0.17 : 0.13),
-      ),
-      arcColor: p0,
-      arcColor2: p1,
-      strokeWidth: math.max(1.0, 1.2 * unit),
-      dotRadius: math.max(2.2, (2.6 + 1.5 * orbitEnergy) * unit),
-      glowColor: p0,
-    );
-    _paintOrbit(
-      canvas: canvas,
-      center: c,
-      semiMajor: r * (0.86 + 0.008 * orbitEnergy),
-      semiMinor: r * (0.505 + 0.015 * orbitEnergy),
-      rotation: 0.57 - math.sin(t * 0.19) * 0.06,
-      start: -t * 0.37 * spinFactor + 2.3,
-      sweep: 0.52 + 0.32 * orbitEnergy,
-      baseColor: orbitBase.withValues(
-        alpha: failed ? 0.05 : (dark ? 0.12 : 0.10),
-      ),
-      arcColor: p2,
-      arcColor2: p1,
-      strokeWidth: math.max(0.9, 1.0 * unit),
-      dotRadius: math.max(1.8, (2.0 + 1.2 * orbitEnergy) * unit),
-      glowColor: p2,
-    );
+    // ------------------------------------------------------------------
+    // 1. Whisper-thin outer precision dial & 12 cardinal ticks
+    // ------------------------------------------------------------------
+    final outerDialR = r * 0.94;
+    _ringPaint
+      ..strokeWidth = math.max(1.0, 1.1 * unit)
+      ..color = Color.lerp(
+        colors.border,
+        activeColor.withValues(alpha: 0.35),
+        activeMix * 0.7 + errorMix * 0.9,
+      )!;
 
-    // ---------------------------------------------------------------------
-    // 3. Couronne de graduation (astrolabe)
-    // ---------------------------------------------------------------------
-    const tickCount = 52;
-    final tickRadius = r * 0.855;
-    final tickRotation = t * 0.028;
-    final tickBase = dark ? Colors.white : colors.ink;
-    final tickPaint = Paint()..strokeCap = StrokeCap.round;
-    for (var i = 0; i < tickCount; i++) {
-      final angle = i / tickCount * math.pi * 2 + tickRotation;
-      final major = i % 6 == 0;
-      final dir = Offset(math.cos(angle), math.sin(angle));
-      final inner = tickRadius + (major ? r * 0.0 : r * 0.012);
-      final outer =
-          tickRadius + r * (major ? 0.036 : 0.018) * (1 + 0.12 * energy);
-      tickPaint
-        ..strokeWidth = math.max(0.8, (major ? 1.35 : 0.9) * unit)
-        ..color = (major ? mix3(0.45) : tickBase).withValues(
-          alpha: (major ? 0.42 : 0.16) * (1 - 0.35 * errorMix) + energy * 0.08,
-        );
-      canvas.drawLine(c + dir * inner, c + dir * outer, tickPaint);
-    }
-
-    // ---------------------------------------------------------------------
-    // 4. Couronne spectrale (barres radiales réactives)
-    // ---------------------------------------------------------------------
-    const barCount = 56;
-    final barBase = r * 0.70;
-    final maxBar = r * 0.112;
-    final barWidth = math.max(1.45, 2.15 * unit);
-    final barSpin = t * (active ? 0.06 : 0.022);
-    final barPaint = Paint()
-      ..strokeWidth = barWidth
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < barCount; i++) {
-      final angle = i / barCount * math.pi * 2 - math.pi / 2 + barSpin;
-      final waveA =
-          0.5 +
-          0.5 *
-              math.sin(
-                angle * 3 - t * 2.15 + math.sin(angle * 2 + t * 0.8) * 1.15,
-              );
-      final waveB = 0.5 + 0.5 * math.sin(angle * 5 + t * 1.35 + 0.7);
-      final shape = (0.25 + 0.75 * waveA) * (0.55 + 0.45 * waveB);
-      double len;
-      double alpha;
-      if (active) {
-        final shimmer =
-            connectingMix *
-            (0.09 + 0.08 * pulse * math.sin(angle * 4 + t * 3.1).abs());
-        final amplitude = (level + shimmer).clamp(0.0, 1.0);
-        len =
-            r * 0.009 +
-            maxBar * math.pow(amplitude, 0.82) * (0.35 + 0.65 * shape);
-        alpha = (dark ? 0.86 : 0.9) * (0.35 + 0.65 * amplitude);
-      } else {
-        len =
-            r * 0.006 +
-            r * 0.019 * (0.35 + 0.65 * shape) * (0.6 + 0.4 * breath);
-        alpha = (dark ? 0.42 : 0.46) * (0.55 + 0.45 * shape);
-      }
-      final dir = Offset(math.cos(angle), math.sin(angle));
-      final mix = (0.5 + 0.5 * math.sin(angle * 2 + t * 0.45 + i * 0.22)).clamp(
-        0.0,
-        1.0,
+    if (errorMix > 0.25) {
+      // Calm broken arc communicates disconnected/error state cleanly.
+      const gap = 0.28;
+      canvas.drawArc(
+        Rect.fromCircle(center: c, radius: outerDialR),
+        gap,
+        math.pi - gap * 2,
+        false,
+        _ringPaint,
       );
-      barPaint.color = mix3(mix).withValues(alpha: alpha.clamp(0.0, 1.0));
-      canvas.drawLine(c + dir * barBase, c + dir * (barBase + len), barPaint);
+      canvas.drawArc(
+        Rect.fromCircle(center: c, radius: outerDialR),
+        math.pi + gap,
+        math.pi - gap * 2,
+        false,
+        _ringPaint,
+      );
+    } else {
+      canvas.drawCircle(c, outerDialR, _ringPaint);
     }
 
-    // Couronne interne et arcs tournants.
+    const tickCount = 12;
+    for (var i = 0; i < tickCount; i++) {
+      final angle = i / tickCount * math.pi * 2 - math.pi / 2;
+      final isCardinal = i % 3 == 0;
+      final inner = outerDialR - r * (isCardinal ? 0.048 : 0.025);
+      final dir = Offset(math.cos(angle), math.sin(angle));
+      _tickPaint
+        ..strokeWidth = math.max(1.0, (isCardinal ? 1.5 : 1.0) * unit)
+        ..color = (isCardinal ? colors.inkSoft : colors.borderStrong)
+            .withValues(alpha: isCardinal ? 0.55 : 0.65);
+      canvas.drawLine(c + dir * inner, c + dir * outerDialR, _tickPaint);
+    }
+
+    // ------------------------------------------------------------------
+    // 2. Soft tonal resonance halo (only during active audio/speech)
+    // ------------------------------------------------------------------
+    if (activeMix > 0.02) {
+      final haloR = r * (0.76 + 0.16 * level * activeMix);
+      _fillPaint
+        ..shader = null
+        ..color = activeColor.withValues(
+          alpha: (colors.isDark ? 0.12 : 0.08) * activeMix * (0.55 + 0.45 * level),
+        );
+      canvas.drawCircle(c, haloR, _fillPaint);
+    }
+
+    // ------------------------------------------------------------------
+    // 3. Connecting sweep arc (clean, unmistakable progress cue)
+    // ------------------------------------------------------------------
+    if (connectingMix > 0.02) {
+      final sweepR = r * 0.85;
+      _arcPaint
+        ..strokeWidth = math.max(1.8, 2.2 * unit)
+        ..color = colors.accent.withValues(alpha: connectingMix * 0.9);
+      canvas.drawArc(
+        Rect.fromCircle(center: c, radius: sweepR),
+        t * 2.2 - math.pi / 2,
+        1.15,
+        false,
+        _arcPaint,
+      );
+      _arcPaint
+        ..strokeWidth = math.max(1.2, 1.4 * unit)
+        ..color = colors.accent.withValues(alpha: connectingMix * 0.35);
+      canvas.drawArc(
+        Rect.fromCircle(center: c, radius: sweepR),
+        t * 2.2 + math.pi - math.pi / 2,
+        0.55,
+        false,
+        _arcPaint,
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // 4. 36-bar radial harmonic collar (reacts directly to real PCM)
+    // ------------------------------------------------------------------
+    const barCount = 36;
+    final collarBase = r * 0.62;
+    final maxBarLen = r * 0.21;
+    final restingLen = r * 0.032;
+    _barPaint.strokeWidth = math.max(2.0, 2.8 * unit);
+
+    for (var i = 0; i < barCount; i++) {
+      final angle = i / barCount * math.pi * 2 - math.pi / 2;
+      final dir = Offset(math.cos(angle), math.sin(angle));
+
+      // Symmetric acoustic harmonic modulation.
+      final sym = math.cos(angle * 3 - t * 2.4);
+      final secondary = math.sin(angle * 5 + t * 1.6);
+      final listenShape = 0.42 + 0.58 * (0.5 + 0.5 * sym) * (0.65 + 0.35 * (0.5 + 0.5 * secondary));
+
+      // Smooth flowing wave envelope when Gemini speaks.
+      final speakWave =
+          0.5 + 0.5 * math.sin(angle * 2 - t * 3.1 + 0.4 * math.sin(t * 1.4));
+      final speakShape = 0.35 + 0.65 * speakWave;
+
+      // Subtle traveling pulse while connecting.
+      final connectWave = 0.5 + 0.5 * math.sin(angle - t * 2.8);
+
+      double dynamicLen = restingLen;
+      if (activeMix > 0.005) {
+        final voiceAmp = math.pow(level, 0.78).toDouble();
+        final listenTargetLen =
+            restingLen + maxBarLen * (0.14 + 0.86 * voiceAmp) * listenShape;
+        final speakTargetLen =
+            restingLen + maxBarLen * (0.20 + 0.80 * voiceAmp) * speakShape;
+        final connectTargetLen = restingLen + maxBarLen * 0.24 * connectWave;
+
+        final blend =
+            listenTargetLen * listenMix +
+            speakTargetLen * speakingMix +
+            connectTargetLen * connectingMix;
+        final weight = (listenMix + speakingMix + connectingMix).clamp(0.001, 1.0);
+        dynamicLen = restingLen * (1 - activeMix) + (blend / weight) * activeMix;
+      }
+
+      final barAlpha = errorMix > 0.2
+          ? 0.42
+          : (0.28 + 0.62 * activeMix * (0.45 + 0.55 * level));
+      _barPaint.color = Color.lerp(
+        colors.borderStrong,
+        activeColor,
+        activeMix * 0.95 + errorMix * 0.85,
+      )!.withValues(alpha: barAlpha.clamp(0.0, 1.0));
+
+      final startR = collarBase;
+      final endR = collarBase + dynamicLen;
+      canvas.drawLine(c + dir * startR, c + dir * endR, _barPaint);
+    }
+
+    // ------------------------------------------------------------------
+    // 5. Monolithic matte-satin acoustic core
+    // ------------------------------------------------------------------
     final coreR =
         r *
-        (0.505 +
-            0.016 * breath * (1 - level) +
-            0.048 * level +
-            (connecting ? 0.014 * math.sin(t * 3.4) : 0.0));
-    final crownR = coreR * 1.155;
-    canvas.drawCircle(
-      c,
-      crownR,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(0.9, 1.05 * unit)
-        ..color = p1.withValues(alpha: dark ? 0.24 : 0.18),
-    );
-    final crownRect = Rect.fromCircle(center: c, radius: crownR);
-    final crownSweep = 0.85 + 0.65 * energy;
-    final crownStart = t * (0.42 + orbitEnergy * 0.5);
-    canvas.drawArc(
-      crownRect,
-      crownStart,
-      crownSweep,
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(1.3, 1.7 * unit)
-        ..strokeCap = StrokeCap.round
-        ..shader = SweepGradient(
-          colors: [
-            p0.withValues(alpha: 0.0),
-            p0,
-            p1,
-            p0.withValues(alpha: 0.0),
-          ],
-          stops: const [0.0, 0.25, 0.75, 1.0],
-          transform: GradientRotation(crownStart),
-        ).createShader(crownRect),
-    );
-    canvas.drawArc(
-      crownRect,
-      crownStart + math.pi + 0.3,
-      0.42 + 0.25 * energy,
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(1.0, 1.2 * unit)
-        ..strokeCap = StrokeCap.round
-        ..color = p2.withValues(alpha: 0.65),
-    );
+        (0.50 +
+            0.022 * level * (listenMix + speakingMix) +
+            0.008 * math.sin(t * 1.9) * activeMix);
+    final coreRect = Rect.fromCircle(center: c, radius: coreR);
 
-    // ---------------------------------------------------------------------
-    // 5. Ondes de propagation (états actifs)
-    // ---------------------------------------------------------------------
-    if (active && errorMix < 0.5) {
-      for (var k = 0; k < 2; k++) {
-        final raw = (t * 0.27 + k * 0.5) % 1.0;
-        final radius = coreR * (1.28 + raw * 0.78);
-        final alpha =
-            (1 - raw) *
-            (1 - raw) *
-            0.25 *
-            (0.45 + 0.55 * energy) *
-            (1 - errorMix);
-        canvas.drawCircle(
-          c,
-          radius,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = math.max(0.9, 1.15 * unit)
-            ..color = mix3(k == 0 ? 0.2 : 0.8).withValues(alpha: alpha),
-        );
+    Color coreFill = colors.surfaceRaised;
+    coreFill = Color.lerp(coreFill, colors.accent, listenMix)!;
+    coreFill = Color.lerp(coreFill, colors.accentSoft, connectingMix * 0.8)!;
+    coreFill = Color.lerp(coreFill, colors.speaking, speakingMix)!;
+    coreFill = Color.lerp(coreFill, colors.errorSoft, errorMix)!;
+
+    // Subtle directional lighting for sculptural depth (zero neon blur).
+    final topHighlight = Color.lerp(coreFill, Colors.white, colors.isDark ? 0.14 : 0.24)!;
+    final bottomShade = Color.lerp(coreFill, Colors.black, colors.isDark ? 0.22 : 0.10)!;
+
+    _fillPaint.shader = LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [topHighlight, coreFill, bottomShade],
+      stops: const [0.0, 0.55, 1.0],
+    ).createShader(coreRect);
+    canvas.drawCircle(c, coreR, _fillPaint);
+    _fillPaint.shader = null;
+
+    // Crisp inner rim.
+    _ringPaint
+      ..strokeWidth = math.max(1.0, 1.2 * unit)
+      ..color = Color.lerp(
+        colors.borderStrong,
+        Colors.white.withValues(alpha: colors.isDark ? 0.24 : 0.42),
+        listenMix + speakingMix,
+      )!;
+    canvas.drawCircle(c, coreR, _ringPaint);
+
+    // ------------------------------------------------------------------
+    // 6. Central harmonic glyph (5 balanced vertical resonance lines)
+    // ------------------------------------------------------------------
+    Color glyphColor = colors.inkSoft;
+    glyphColor = Color.lerp(glyphColor, colors.onAccent, listenMix)!;
+    glyphColor = Color.lerp(glyphColor, colors.accent, connectingMix * 0.9)!;
+    glyphColor = Color.lerp(glyphColor, colors.onSpeaking, speakingMix)!;
+    glyphColor = Color.lerp(glyphColor, colors.error, errorMix)!;
+
+    const glyphBars = 5;
+    final spacing = coreR * 0.185;
+    _glyphPaint
+      ..strokeWidth = math.max(2.2, 3.0 * unit)
+      ..color = glyphColor;
+
+    const baseWeights = [0.16, 0.28, 0.42, 0.28, 0.16];
+    for (var i = 0; i < glyphBars; i++) {
+      final idx = i - 2; // -2, -1, 0, 1, 2
+      final x = c.dx + idx * spacing;
+      final baseH = coreR * baseWeights[i];
+
+      double heightFactor = 1.0;
+      if (listenMix > 0.05 || speakingMix > 0.05) {
+        final wave = math.sin(t * (speakingMix > 0.5 ? 5.4 : 4.2) + idx * 0.95);
+        final dynamicBoost = 0.45 + 0.55 * (0.5 + 0.5 * wave);
+        heightFactor =
+            0.55 + (0.45 + 0.85 * level) * dynamicBoost * math.max(listenMix, speakingMix);
+      } else if (connectingMix > 0.05) {
+        final wave = 0.5 + 0.5 * math.sin(t * 3.8 - idx * 0.7);
+        heightFactor = 0.65 + 0.45 * wave * connectingMix;
       }
-    }
 
-    // ---------------------------------------------------------------------
-    // 6. Bloom puis sphère de lumière liquide
-    // ---------------------------------------------------------------------
-    final sphereBloomRadius = coreR * 1.56;
-    canvas.drawCircle(
-      c,
-      sphereBloomRadius,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            (speakingMix > 0.5 ? p0 : p1).withValues(
-              alpha: (dark ? 0.45 : 0.28) + 0.06 * energy,
-            ),
-            p1.withValues(alpha: dark ? 0.16 : 0.08),
-            p1.withValues(alpha: 0),
-          ],
-          stops: const [0.0, 0.52, 1.0],
-        ).createShader(Rect.fromCircle(center: c, radius: sphereBloomRadius)),
-    );
-
-    final List<Color> cool = dark
-        ? const [
-            Color(0xFFFFFFFF),
-            Color(0xFFBDF7FF),
-            Color(0xFF7F95FF),
-            Color(0xFF5646DB),
-            Color(0xFF1D1466),
-          ]
-        : const [
-            Color(0xFFFFFFFF),
-            Color(0xFFD3FAFF),
-            Color(0xFF8E9CFF),
-            Color(0xFF6758EE),
-            Color(0xFF3A29A8),
-          ];
-    final List<Color> warm = dark
-        ? const [
-            Color(0xFFFFFDF4),
-            Color(0xFFFFE9B5),
-            Color(0xFFFFBA7D),
-            Color(0xFFF47E86),
-            Color(0xFF7C2358),
-          ]
-        : const [
-            Color(0xFFFFFFFF),
-            Color(0xFFFFF0CC),
-            Color(0xFFFFC08B),
-            Color(0xFFF28391),
-            Color(0xFF8E2B61),
-          ];
-    final List<Color> failure = dark
-        ? const [
-            Color(0xFFFFF0F4),
-            Color(0xFFFFB8CC),
-            Color(0xFFE1698F),
-            Color(0xFF8D3354),
-            Color(0xFF3D1527),
-          ]
-        : const [
-            Color(0xFFFFFFFF),
-            Color(0xFFFFD3DF),
-            Color(0xFFF291AC),
-            Color(0xFFB54767),
-            Color(0xFF5F2038),
-          ];
-    final coreColors = List<Color>.generate(
-      5,
-      (i) => Color.lerp(
-        Color.lerp(cool[i], warm[i], speakingMix)!,
-        failure[i],
-        errorMix,
-      )!,
-    );
-
-    final coreCircle = Path()
-      ..addOval(Rect.fromCircle(center: c, radius: coreR));
-    canvas.save();
-    canvas.clipPath(coreCircle);
-
-    // Base sphérique.
-    canvas.drawCircle(
-      c,
-      coreR,
-      Paint()
-        ..shader = RadialGradient(
-          center: const Alignment(-0.42, -0.46),
-          radius: 1.34,
-          colors: coreColors,
-          stops: const [0.0, 0.22, 0.48, 0.76, 1.0],
-        ).createShader(Rect.fromCircle(center: c, radius: coreR * 1.3)),
-    );
-
-    // Marbrures liquides : trois nappes de lumière dérivent dans la sphère.
-    for (var k = 0; k < 3; k++) {
-      final angle = t * (0.32 + k * 0.07) + k * 2.1;
-      final dist = coreR * (0.34 + 0.10 * math.sin(t * 0.48 + k * 1.7));
-      final center =
-          c + Offset(math.cos(angle) * dist, math.sin(angle) * dist * 0.82);
-      final radius = coreR * (0.64 - k * 0.08);
-      final plume = k == 0 ? p0 : (k == 1 ? p2 : p1);
-      canvas.drawCircle(
-        center,
-        radius,
-        Paint()
-          ..shader = RadialGradient(
-            colors: [
-              plume.withValues(alpha: dark ? 0.46 : 0.34),
-              plume.withValues(alpha: 0.0),
-            ],
-          ).createShader(Rect.fromCircle(center: center, radius: radius)),
+      final half = (baseH * heightFactor).clamp(coreR * 0.07, coreR * 0.58);
+      canvas.drawLine(
+        Offset(x, c.dy - half),
+        Offset(x, c.dy + half),
+        _glyphPaint,
       );
     }
-
-    // Méridiens et parallèles : globe énergétique en rotation.
-    final wire = Colors.white.withValues(alpha: dark ? 0.15 : 0.24);
-    for (var k = 0; k < 4; k++) {
-      final phase = t * 0.24 + k * math.pi / 4;
-      final rx = coreR * (0.14 + 0.86 * math.cos(phase).abs());
-      final alpha = (0.07 + 0.10 * math.sin(phase).abs()) * (dark ? 1.0 : 0.85);
-      canvas.drawOval(
-        Rect.fromCenter(center: c, width: rx * 2, height: coreR * 2.02),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(0.75, 0.95 * unit)
-          ..color = wire.withValues(alpha: alpha),
-      );
-    }
-    for (final lat in const [-0.46, 0.0, 0.46]) {
-      final half = coreR * math.sqrt(1 - lat * lat) * 0.94;
-      final y = c.dy + lat * coreR * math.cos(t * 0.18);
-      canvas.drawOval(
-        Rect.fromCenter(
-          center: Offset(c.dx, y),
-          width: half * 2,
-          height: coreR * (lat == 0 ? 0.30 : 0.21),
-        ),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(0.75, 0.9 * unit)
-          ..color = wire.withValues(alpha: lat == 0 ? 0.15 : 0.10),
-      );
-    }
-
-    // Reflet spéculaire diffus en haut à gauche.
-    final highlightCenter = Offset(c.dx - coreR * 0.31, c.dy - coreR * 0.38);
-    canvas.drawCircle(
-      c,
-      coreR,
-      Paint()
-        ..shader =
-            RadialGradient(
-              center: const Alignment(-0.5, -0.62),
-              radius: 0.82,
-              colors: [
-                Colors.white.withValues(alpha: dark ? 0.68 : 0.72),
-                Colors.white.withValues(alpha: 0.14),
-                Colors.white.withValues(alpha: 0),
-              ],
-              stops: const [0.0, 0.42, 1.0],
-            ).createShader(
-              Rect.fromCircle(center: highlightCenter, radius: coreR * 0.78),
-            ),
-    );
-
-    // Ombre portée en bas à droite (modelé).
-    canvas.drawCircle(
-      c,
-      coreR,
-      Paint()
-        ..shader = RadialGradient(
-          center: const Alignment(0.6, 0.68),
-          radius: 1.1,
-          colors: [
-            const Color(0xFF090620).withValues(alpha: 0),
-            const Color(0xFF090620).withValues(alpha: dark ? 0.44 : 0.26),
-          ],
-          stops: const [0.36, 1.0],
-        ).createShader(Rect.fromCircle(center: c, radius: coreR)),
-    );
-    canvas.restore();
-
-    // Petit point de lumière net.
-    canvas.drawCircle(
-      Offset(c.dx - coreR * 0.29, c.dy - coreR * 0.41),
-      math.max(1.6, coreR * 0.052),
-      Paint()..color = Colors.white.withValues(alpha: dark ? 0.9 : 0.85),
-    );
-
-    // Liseré prismatique tournant autour de la sphère.
-    final rimRect = Rect.fromCircle(center: c, radius: coreR * 0.985);
-    canvas.drawCircle(
-      c,
-      coreR * 0.985,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(1.1, 1.5 * unit)
-        ..shader = SweepGradient(
-          colors: [
-            Colors.white.withValues(alpha: dark ? 0.55 : 0.75),
-            p0.withValues(alpha: 0.85),
-            p1.withValues(alpha: 0.25),
-            p2.withValues(alpha: 0.8),
-            Colors.white.withValues(alpha: dark ? 0.55 : 0.75),
-          ],
-          stops: const [0.0, 0.22, 0.5, 0.78, 1.0],
-          transform: GradientRotation(t * 0.28),
-        ).createShader(rimRect),
-    );
-
-    // ---------------------------------------------------------------------
-    // 7. Éclats suspendus
-    // ---------------------------------------------------------------------
-    const sparks = <List<double>>[
-      [0.13, 0.24, 1.0],
-      [0.88, 0.19, 0.82],
-      [0.94, 0.63, 0.72],
-      [0.08, 0.67, 0.86],
-      [0.77, 0.91, 0.62],
-      [0.22, 0.91, 0.68],
-      [0.5, 0.035, 0.58],
-    ];
-    for (var i = 0; i < sparks.length; i++) {
-      final sp = sparks[i];
-      final twinkle =
-          0.35 + 0.65 * (0.5 + 0.5 * math.sin(t * (1.05 + i * 0.21) + i * 1.8));
-      final pos = Offset(size.width * sp[0], size.height * sp[1]);
-      final sparkSize =
-          (2.4 + (i % 3) * 1.1) * unit * sp[2] * (0.82 + 0.3 * twinkle);
-      final color = i % 3 == 0 ? p0 : (i % 3 == 1 ? p2 : colors.gold);
-      _paintSparkle(
-        canvas,
-        pos,
-        sparkSize,
-        color.withValues(
-          alpha: (dark ? 0.82 : 0.62) * twinkle * (1 - 0.6 * errorMix),
-        ),
-      );
-    }
-  }
-
-  void _paintOrbit({
-    required Canvas canvas,
-    required Offset center,
-    required double semiMajor,
-    required double semiMinor,
-    required double rotation,
-    required double start,
-    required double sweep,
-    required Color baseColor,
-    required Color arcColor,
-    required Color arcColor2,
-    required double strokeWidth,
-    required double dotRadius,
-    required Color glowColor,
-  }) {
-    canvas.save();
-    canvas.translate(center.dx, center.dy);
-    canvas.rotate(rotation);
-    final rect = Rect.fromCenter(
-      center: Offset.zero,
-      width: semiMajor * 2,
-      height: semiMinor * 2,
-    );
-    canvas.drawOval(
-      rect,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth
-        ..color = baseColor,
-    );
-
-    // Arc lumineux principal.
-    canvas.drawArc(
-      rect,
-      start,
-      sweep,
-      false,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth * 1.45
-        ..strokeCap = StrokeCap.round
-        ..color = arcColor.withValues(alpha: 0.88),
-    );
-
-    // Traînée de comète derrière la tête.
-    final endAngle = start + sweep;
-    for (var k = 1; k <= 4; k++) {
-      final seg = 0.10;
-      canvas.drawArc(
-        rect,
-        endAngle - (k + 1) * seg * 0.55,
-        seg * 0.62,
-        false,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth * 1.2
-          ..strokeCap = StrokeCap.round
-          ..color = (k.isEven ? arcColor2 : arcColor).withValues(
-            alpha: 0.42 * (1 - k / 6),
-          ),
-      );
-    }
-
-    final head = Offset(
-      semiMajor * math.cos(endAngle),
-      semiMinor * math.sin(endAngle),
-    );
-    final glowRect = Rect.fromCircle(center: head, radius: dotRadius * 3.4);
-    canvas.drawCircle(
-      head,
-      dotRadius * 3.4,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            glowColor.withValues(alpha: 0.55),
-            glowColor.withValues(alpha: 0),
-          ],
-        ).createShader(glowRect),
-    );
-    canvas.drawCircle(head, dotRadius, Paint()..color = Colors.white);
-    canvas.drawCircle(
-      head,
-      dotRadius * 0.6,
-      Paint()..color = glowColor.withValues(alpha: 0.9),
-    );
-    canvas.restore();
-  }
-
-  void _paintSparkle(Canvas canvas, Offset center, double radius, Color color) {
-    if (radius <= 0.1) return;
-    final path = Path()
-      ..moveTo(center.dx, center.dy - radius)
-      ..quadraticBezierTo(
-        center.dx + radius * 0.16,
-        center.dy - radius * 0.16,
-        center.dx + radius,
-        center.dy,
-      )
-      ..quadraticBezierTo(
-        center.dx + radius * 0.16,
-        center.dy + radius * 0.16,
-        center.dx,
-        center.dy + radius,
-      )
-      ..quadraticBezierTo(
-        center.dx - radius * 0.16,
-        center.dy + radius * 0.16,
-        center.dx - radius,
-        center.dy,
-      )
-      ..quadraticBezierTo(
-        center.dx - radius * 0.16,
-        center.dy - radius * 0.16,
-        center.dx,
-        center.dy - radius,
-      )
-      ..close();
-    canvas.drawPath(path, Paint()..color = color);
   }
 
   @override
-  bool shouldRepaint(_EclatOrbPainter oldDelegate) =>
+  bool shouldRepaint(_DiapasonCorePainter oldDelegate) =>
       oldDelegate.state != state ||
       oldDelegate.colors != colors ||
       oldDelegate.reducedMotion != reducedMotion;

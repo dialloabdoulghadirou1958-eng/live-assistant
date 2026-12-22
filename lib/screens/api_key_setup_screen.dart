@@ -7,14 +7,14 @@ import '../models/transcript_entry.dart' show LiveSessionUiState;
 import '../services/live_connect_config.dart';
 import '../services/user_settings.dart';
 import '../widgets/brand_mark.dart';
-import '../widgets/gradient_button.dart';
+import '../widgets/studio_button.dart';
 import '../widgets/voice_orb.dart';
 
-/// Premier lancement « Éclat » : une orbe-audio spectrale, une promesse
-/// éditoriale, puis une carte en verre lumineux pour confier sa clé API.
+/// First-run API key configuration screen for "Diapason".
 ///
-/// La validation reste réelle (requête Google) et la clé n'est écrite dans le
-/// stockage sécurisé qu'après succès. Le champ désactive l'autofill.
+/// Validates the key with a real Google API request before storing it locally
+/// via `flutter_secure_storage`. Clean editorial hierarchy on both narrow
+/// phones and wide desktop/tablet viewports.
 class ApiKeySetupScreen extends StatefulWidget {
   const ApiKeySetupScreen({super.key, required this.settings});
 
@@ -53,13 +53,12 @@ class _ApiKeySetupScreenState extends State<ApiKeySetupScreen> {
     if (!mounted) return;
     if (ok) {
       await settings.setApiKey(key);
-      // La navigation est gérée par le widget racine qui écoute settings.
       if (mounted) setState(() => _testing = false);
     } else {
       setState(() {
         _testing = false;
         _error =
-            'Clé invalide ou réseau indisponible. Vérifiez la clé sur '
+            'Clé invalide ou réseau indisponible. Vérifiez-la sur '
             'aistudio.google.com/apikey puis réessayez.';
       });
     }
@@ -70,12 +69,12 @@ class _ApiKeySetupScreenState extends State<ApiKeySetupScreen> {
     final colors = AppColors.of(context);
     return Scaffold(
       backgroundColor: colors.background,
-      body: AuroraBackdrop(
+      body: StudioBackdrop(
         child: SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) {
               final wide = constraints.maxWidth >= 900;
-              final compact = constraints.maxHeight < 760;
+              final compact = constraints.maxHeight < 700;
               final form = _KeyForm(
                 controller: _controller,
                 obscure: _obscure,
@@ -87,14 +86,12 @@ class _ApiKeySetupScreenState extends State<ApiKeySetupScreen> {
 
               return SingleChildScrollView(
                 padding: EdgeInsets.symmetric(
-                  horizontal: wide
-                      ? 48
-                      : (constraints.maxWidth < 360 ? 16 : 20),
-                  vertical: wide ? 36 : (compact ? 10 : 18),
+                  horizontal: wide ? 48 : AppSpace.xl,
+                  vertical: wide ? 40 : (compact ? AppSpace.sm : AppSpace.lg),
                 ),
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: wide ? 1080 : 440),
+                    constraints: BoxConstraints(maxWidth: wide ? 980 : 440),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -102,17 +99,18 @@ class _ApiKeySetupScreenState extends State<ApiKeySetupScreen> {
                           index: 0,
                           child: const _BrandHeader(),
                         ),
-                        SizedBox(height: wide ? 28 : (compact ? 4 : 12)),
+                        SizedBox(height: wide ? 48 : (compact ? 12 : 24)),
                         if (wide)
                           Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
                               Expanded(
                                 child: AppMotion.staggered(
                                   index: 1,
-                                  child: const _WideHero(),
+                                  child: const _HeroContent(wide: true),
                                 ),
                               ),
-                              const SizedBox(width: 44),
+                              const SizedBox(width: 56),
                               SizedBox(
                                 width: 400,
                                 child: AppMotion.staggered(
@@ -125,9 +123,11 @@ class _ApiKeySetupScreenState extends State<ApiKeySetupScreen> {
                         else ...[
                           AppMotion.staggered(
                             index: 1,
-                            child: _MobileHero(compact: compact),
+                            child: _HeroContent(wide: false, compact: compact),
                           ),
-                          SizedBox(height: compact ? 10 : 18),
+                          SizedBox(
+                            height: compact ? AppSpace.lg : AppSpace.xxl,
+                          ),
                           AppMotion.staggered(index: 2, child: form),
                         ],
                       ],
@@ -152,254 +152,91 @@ class _BrandHeader extends StatelessWidget {
     return Row(
       children: [
         const BrandMark(size: 26),
-        const SizedBox(width: 9),
+        const SizedBox(width: AppSpace.md),
         Expanded(
           child: Text(
             'Live Assistant',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: AppText.title.copyWith(
+            style: AppText.screenTitle.copyWith(
               color: colors.ink,
-              fontSize: 16.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.35,
+              fontSize: 17,
+              letterSpacing: -0.3,
             ),
           ),
         ),
-        const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: colors.surfaceGlass,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: colors.border),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.lock_outline_rounded, size: 13, color: colors.inkSoft),
-              const SizedBox(width: 5),
-              Text(
-                'Configuration',
-                style: AppText.caption.copyWith(
-                  color: colors.inkSoft,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
+        Text(
+          'Configuration',
+          style: AppText.caption.copyWith(color: colors.inkMuted),
         ),
       ],
     );
   }
 }
 
-class _ModelChip extends StatelessWidget {
-  const _ModelChip();
+class _HeroContent extends StatelessWidget {
+  const _HeroContent({required this.wide, this.compact = false});
 
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    return FittedBox(
-      fit: BoxFit.scaleDown,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: colors.surfaceGlass,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: colors.border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.auto_awesome_rounded, size: 13, color: colors.accent),
-            const SizedBox(width: 6),
-            Text(
-              geminiLiveModel,
-              style: AppText.caption.copyWith(
-                color: colors.ink,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0,
-              ),
-            ),
-            Container(
-              width: 1,
-              height: 11,
-              margin: const EdgeInsets.symmetric(horizontal: 8),
-              color: colors.borderStrong,
-            ),
-            Text(
-              'Temps réel',
-              style: AppText.caption.copyWith(
-                color: colors.inkSoft,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MobileHero extends StatelessWidget {
-  const _MobileHero({required this.compact});
-
+  final bool wide;
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    final titleSize = compact ? 40.0 : 48.0;
-    final lead = AppText.display.copyWith(
-      fontSize: titleSize,
-      color: colors.ink,
-    );
-    final italic = AppText.displayItalic.copyWith(
-      fontSize: titleSize,
-      color: colors.accent,
-    );
+    final align = wide ? CrossAxisAlignment.start : CrossAxisAlignment.center;
+    final textAlign = wide ? TextAlign.left : TextAlign.center;
+    final titleSize = wide ? 56.0 : (compact ? 38.0 : 46.0);
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: align,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Center(
-          child: VoiceOrb(
-            state: LiveSessionUiState.disconnected,
-            size: compact ? 124 : 156,
+        VoiceOrb(
+          state: LiveSessionUiState.disconnected,
+          size: wide ? 156 : (compact ? 112 : 140),
+        ),
+        SizedBox(height: compact ? AppSpace.md : AppSpace.xl),
+        Text(
+          geminiLiveModel,
+          style: AppText.mono.copyWith(
+            color: colors.accent,
+            fontSize: 12.5,
           ),
         ),
-        SizedBox(height: compact ? 2 : 6),
-        const Center(child: _ModelChip()),
-        SizedBox(height: compact ? 10 : 14),
+        SizedBox(height: compact ? AppSpace.xs : AppSpace.sm),
         Text.rich(
           TextSpan(
             children: [
-              TextSpan(text: 'Parlez', style: lead),
               TextSpan(
-                text: '.',
-                style: lead.copyWith(color: colors.accent),
+                text: 'Parlez.\nGemini ',
+                style: AppText.display.copyWith(
+                  fontSize: titleSize,
+                  color: colors.ink,
+                ),
+              ),
+              TextSpan(
+                text: 'écoute.',
+                style: AppText.displayItalic.copyWith(
+                  fontSize: titleSize,
+                  color: colors.accent,
+                ),
               ),
             ],
           ),
-          textAlign: TextAlign.center,
-          style: const TextStyle(height: 0.98),
+          textAlign: textAlign,
         ),
-        Text.rich(
-          TextSpan(
-            children: [
-              TextSpan(text: 'Gemini ', style: lead),
-              TextSpan(text: 'écoute', style: italic),
-              TextSpan(
-                text: '.',
-                style: lead.copyWith(color: colors.accent),
-              ),
-            ],
-          ),
-          textAlign: TextAlign.center,
-          style: const TextStyle(height: 1.02),
-        ),
-        SizedBox(height: compact ? 8 : 12),
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 330),
-            child: Text(
-              'Posez vos questions à voix haute. Gemini vous répond en temps '
-              'réel, directement depuis votre téléphone.',
-              textAlign: TextAlign.center,
-              style: AppText.body.copyWith(
-                color: colors.inkSoft,
-                fontSize: compact ? 13.5 : 14.5,
-                height: 1.45,
-              ),
+        SizedBox(height: compact ? AppSpace.sm : AppSpace.md),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: Text(
+            'Une conversation vocale en temps réel, directement depuis votre '
+            'appareil, sans serveur intermédiaire.',
+            textAlign: textAlign,
+            style: AppText.body.copyWith(
+              color: colors.inkSoft,
+              fontSize: compact ? 13.5 : 15,
+              height: 1.5,
             ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _WideHero extends StatelessWidget {
-  const _WideHero();
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    final titleSize = 58.0;
-    final lead = AppText.display.copyWith(
-      fontSize: titleSize,
-      color: colors.ink,
-    );
-    final italic = AppText.displayItalic.copyWith(
-      fontSize: titleSize,
-      color: colors.accent,
-    );
-    return Row(
-      children: [
-        const VoiceOrb(state: LiveSessionUiState.disconnected, size: 168),
-        const SizedBox(width: 16),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Container(width: 22, height: 1.4, color: colors.accent),
-                  const SizedBox(width: 9),
-                  Text(
-                    'ASSISTANT VOCAL PERSONNEL',
-                    style: AppText.eyebrow.copyWith(
-                      color: colors.accent,
-                      fontSize: 10.5,
-                      letterSpacing: 1.5,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(text: 'Parlez', style: lead),
-                    TextSpan(
-                      text: '.',
-                      style: lead.copyWith(color: colors.accent),
-                    ),
-                  ],
-                ),
-                style: const TextStyle(height: 0.98),
-              ),
-              Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(text: 'Gemini ', style: lead),
-                    TextSpan(text: 'écoute', style: italic),
-                    TextSpan(
-                      text: '.',
-                      style: lead.copyWith(color: colors.accent),
-                    ),
-                  ],
-                ),
-                style: const TextStyle(height: 1.02),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                'Posez vos questions à voix haute. Gemini vous répond en temps '
-                'réel, directement depuis votre téléphone.',
-                style: AppText.body.copyWith(
-                  color: colors.inkSoft,
-                  fontSize: 15,
-                  height: 1.5,
-                ),
-              ),
-              const SizedBox(height: 20),
-              const _ModelChip(),
-            ],
           ),
         ),
       ],
@@ -427,73 +264,35 @@ class _KeyForm extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    return AuroraPanel(
-      blurred: true,
-      radius: 28,
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+
+    return StudioSurface(
+      radius: AppRadius.lg,
+      padding: const EdgeInsets.all(AppSpace.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Clé API Gemini',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.label.copyWith(
-                    color: colors.ink,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: colors.accentSoft,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 5,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: colors.accent,
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      'Requise',
-                      style: AppText.caption.copyWith(
-                        color: colors.accent,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          Text(
+            'Clé API Gemini',
+            style: AppText.title.copyWith(color: colors.ink, fontSize: 16),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpace.xs),
+          Text(
+            'Stockée uniquement sur cet appareil et transmise directement à '
+            'Google.',
+            style: AppText.bodySmall.copyWith(color: colors.inkSoft),
+          ),
+          const SizedBox(height: AppSpace.lg),
           TextField(
             controller: controller,
             obscureText: obscure,
-            // Clé API : hors du champ autofill / gestionnaire de mots de
-            // passe du navigateur (`null` désactive l'intégration).
             autofillHints: null,
             autocorrect: false,
             enableSuggestions: false,
             textInputAction: TextInputAction.done,
             style: AppText.input.copyWith(
               color: colors.ink,
-              letterSpacing: obscure ? 1.6 : 0.1,
+              letterSpacing: obscure ? 1.4 : 0.0,
             ),
             cursorColor: colors.accent,
             onSubmitted: (_) {
@@ -501,23 +300,7 @@ class _KeyForm extends StatelessWidget {
             },
             decoration: InputDecoration(
               hintText: 'AIza…',
-              hintStyle: AppText.input.copyWith(
-                color: colors.inkMuted,
-                fontWeight: FontWeight.w400,
-                letterSpacing: 0.2,
-              ),
-              prefixIcon: Padding(
-                padding: const EdgeInsets.only(left: 14, right: 10),
-                child: Icon(
-                  Icons.key_rounded,
-                  size: 18,
-                  color: colors.inkMuted,
-                ),
-              ),
-              prefixIconConstraints: const BoxConstraints(
-                minWidth: 42,
-                minHeight: 24,
-              ),
+              prefixIcon: const Icon(Icons.key_rounded, size: 18),
               suffixIcon: IconButton(
                 tooltip: obscure ? 'Afficher la clé' : 'Masquer la clé',
                 onPressed: onToggleObscure,
@@ -530,93 +313,48 @@ class _KeyForm extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: Icon(
-                  Icons.lock_outline_rounded,
-                  size: 14,
-                  color: colors.inkSoft,
-                ),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Text(
-                  'Stockée uniquement sur cet appareil (stockage sécurisé), '
-                  'transmise uniquement à Google.',
-                  style: AppText.bodySmall.copyWith(
-                    color: colors.inkSoft,
-                    fontSize: 11.8,
-                    height: 1.4,
-                  ),
-                ),
-              ),
-            ],
-          ),
           if (error != null) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpace.md),
             Semantics(
               liveRegion: true,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 11,
-                  vertical: 9,
-                ),
-                decoration: BoxDecoration(
-                  color: colors.errorSoft,
-                  borderRadius: BorderRadius.circular(13),
-                  border: Border.all(
-                    color: colors.error.withValues(alpha: 0.22),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1.5),
+                    child: Icon(
+                      Icons.error_outline_rounded,
+                      size: 16,
+                      color: colors.error,
+                    ),
                   ),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 1),
-                      child: Icon(
-                        Icons.error_outline_rounded,
-                        size: 15,
+                  const SizedBox(width: AppSpace.sm),
+                  Expanded(
+                    child: Text(
+                      error!,
+                      style: AppText.bodySmall.copyWith(
                         color: colors.error,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text(
-                        error!,
-                        style: AppText.bodySmall.copyWith(
-                          color: colors.error,
-                          fontSize: 12.2,
-                          fontWeight: FontWeight.w600,
-                          height: 1.38,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ],
-          const SizedBox(height: 16),
-          GradientButton(
+          const SizedBox(height: AppSpace.lg),
+          StudioButton(
             onPressed: testing ? null : onSubmit,
             loading: testing,
             label: 'Commencer',
             icon: Icons.arrow_forward_rounded,
-            height: 52,
+            height: 50,
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: AppSpace.md),
           Text(
-            'Obtenir une clé sur aistudio.google.com/apikey',
+            'Clé disponible sur aistudio.google.com/apikey',
             textAlign: TextAlign.center,
-            style: AppText.caption.copyWith(
-              color: colors.inkMuted,
-              fontSize: 11.5,
-              height: 1.35,
-            ),
+            style: AppText.caption.copyWith(color: colors.inkMuted),
           ),
         ],
       ),
