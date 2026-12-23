@@ -229,6 +229,7 @@ class _HomeScreenState extends State<HomeScreen>
                                           key: const ValueKey('idle-stage'),
                                           state: state,
                                           orbSize: idleOrb,
+                                          errorMessage: error,
                                           entrance: _entrance,
                                           micAmplitude:
                                               manager.audio.micAmplitude,
@@ -236,6 +237,8 @@ class _HomeScreenState extends State<HomeScreen>
                                               manager.audio.outputAmplitude,
                                           interruptionPulse:
                                               manager.interruptionPulse,
+                                          onOpenSettings: _openSettings,
+                                          onDismissError: manager.clearError,
                                         );
 
                                   return AnimatedSwitcher(
@@ -272,20 +275,17 @@ class _HomeScreenState extends State<HomeScreen>
                           curve: _velvet,
                           alignment: Alignment.bottomCenter,
                           child: manager.isReconnecting
-                              ? _ReconnectBanner(
+                              ? _FloatingStatusPill.reconnecting(
                                   attempt: manager.reconnectAttempt,
                                   maxAttempts: manager.maxReconnectAttempts,
                                   resumable: manager.isSessionResumable,
                                 )
-                              : error == null
-                              ? const SizedBox(width: double.infinity)
-                              : _ErrorBanner(
-                                  message: error,
-                                  onRetry: connected || connecting
-                                      ? null
-                                      : _toggleSession,
+                              : (connected || connecting) && error != null
+                              ? _FloatingStatusPill.error(
+                                  message: _FriendlyError.from(error).subtitle,
                                   onDismiss: manager.clearError,
-                                ),
+                                )
+                              : const SizedBox(width: double.infinity),
                         ),
                       ),
                     ),
@@ -529,33 +529,57 @@ class _IdleStage extends StatelessWidget {
     super.key,
     required this.state,
     required this.orbSize,
+    required this.errorMessage,
     required this.entrance,
     required this.micAmplitude,
     required this.outputAmplitude,
     required this.interruptionPulse,
+    required this.onOpenSettings,
+    required this.onDismissError,
   });
 
   final LiveSessionUiState state;
   final double orbSize;
+  final String? errorMessage;
   final Animation<double> entrance;
   final ValueListenable<double> micAmplitude;
   final ValueListenable<double> outputAmplitude;
   final ValueListenable<int> interruptionPulse;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onDismissError;
 
   static const Curve _velvet = Cubic(0.16, 1.0, 0.3, 1.0);
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final reduced = MediaQuery.disableAnimationsOf(context);
     final compact = MediaQuery.sizeOf(context).height < 700;
     final narrow = MediaQuery.sizeOf(context).width < 380;
     final titleSize = (narrow || compact) ? 25.0 : 30.0;
-    final hasError = state == LiveSessionUiState.error;
+    final hasError = state == LiveSessionUiState.error || errorMessage != null;
 
     final titleAnim = CurvedAnimation(
       parent: entrance,
       curve: const Interval(0.16, 0.90, curve: _velvet),
     );
+
+    final Widget headlineArea = hasError
+        ? _InlineErrorNotice(
+            key: ValueKey('err:${errorMessage ?? state.name}'),
+            error: _FriendlyError.from(errorMessage),
+            compact: compact,
+            onOpenSettings: onOpenSettings,
+            onDismiss: onDismissError,
+          )
+        : _SilkyInvitationTitle(
+            key: const ValueKey('invitation-title'),
+            fontSize: titleSize,
+            baseColor: colors.ink,
+            sheenColor: colors.isDark
+                ? Color.lerp(colors.ink, const Color(0xFF9DF0E6), 0.42)!
+                : Color.lerp(colors.ink, colors.accent, 0.34)!,
+          );
 
     return Center(
       child: SingleChildScrollView(
@@ -576,7 +600,7 @@ class _IdleStage extends StatelessWidget {
                 interruptionPulse: interruptionPulse,
               ),
             ),
-            SizedBox(height: compact ? AppSpace.xl : AppSpace.hero),
+            SizedBox(height: compact ? AppSpace.lg : AppSpace.section),
             FadeTransition(
               opacity: titleAnim,
               child: SlideTransition(
@@ -584,15 +608,27 @@ class _IdleStage extends StatelessWidget {
                   begin: const Offset(0, 0.28),
                   end: Offset.zero,
                 ).animate(titleAnim),
-                child: hasError
-                    ? StatusLine(state: state)
-                    : _SilkyInvitationTitle(
-                        fontSize: titleSize,
-                        baseColor: colors.ink,
-                        sheenColor: colors.isDark
-                            ? Color.lerp(colors.ink, const Color(0xFF9DF0E6), 0.42)!
-                            : Color.lerp(colors.ink, colors.accent, 0.34)!,
+                child: AnimatedSize(
+                  duration: reduced ? Duration.zero : AppMotion.medium,
+                  curve: _velvet,
+                  alignment: Alignment.topCenter,
+                  child: AnimatedSwitcher(
+                    duration: reduced ? Duration.zero : AppMotion.medium,
+                    switchInCurve: _velvet,
+                    switchOutCurve: AppMotion.exit,
+                    transitionBuilder: (child, anim) => FadeTransition(
+                      opacity: anim,
+                      child: SlideTransition(
+                        position: Tween<Offset>(
+                          begin: const Offset(0, 0.14),
+                          end: Offset.zero,
+                        ).animate(anim),
+                        child: child,
                       ),
+                    ),
+                    child: headlineArea,
+                  ),
+                ),
               ),
             ),
           ],
@@ -670,6 +706,7 @@ class _LevitateState extends State<_Levitate>
 /// ultra-wide, soft pearlescent light glide.
 class _SilkyInvitationTitle extends StatefulWidget {
   const _SilkyInvitationTitle({
+    super.key,
     required this.fontSize,
     required this.baseColor,
     required this.sheenColor,
@@ -848,203 +885,323 @@ class _SilkyInvitationTitleState extends State<_SilkyInvitationTitle>
 }
 
 // ---------------------------------------------------------------------------
-// Inline Status Banners
+// Modern Human-Friendly Error Presentation (Zero Heavy Red Cards)
 // ---------------------------------------------------------------------------
 
-class _ErrorBanner extends StatelessWidget {
-  const _ErrorBanner({
-    required this.message,
-    required this.onDismiss,
-    this.onRetry,
+class _FriendlyError {
+  const _FriendlyError({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    this.needsSettings = false,
   });
 
-  final String message;
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final bool needsSettings;
+
+  factory _FriendlyError.from(String? raw) {
+    final text = (raw ?? '').trim();
+    final lower = text.toLowerCase();
+
+    if (lower.contains('micro') || lower.contains('permission')) {
+      return const _FriendlyError(
+        title: 'Accès au micro bloqué',
+        subtitle:
+            'Autorisez le microphone dans les réglages du navigateur ou de l’appareil.',
+        icon: Icons.mic_off_rounded,
+      );
+    }
+    if (lower.contains('clé api') ||
+        lower.contains('api key') ||
+        lower.contains('authentification') ||
+        lower.contains('refusée')) {
+      return const _FriendlyError(
+        title: 'Clé API à vérifier',
+        subtitle:
+            'Ajoutez ou mettez à jour votre clé Gemini dans les paramètres.',
+        icon: Icons.key_rounded,
+        needsSettings: true,
+      );
+    }
+    if (lower.contains('réseau') ||
+        lower.contains('connexion impossible') ||
+        lower.contains('internet') ||
+        lower.contains('reconnexion')) {
+      return const _FriendlyError(
+        title: 'Connexion impossible',
+        subtitle:
+            'Vérifiez votre accès internet, puis touchez le micro pour réessayer.',
+        icon: Icons.wifi_off_rounded,
+      );
+    }
+    if (lower.contains('interrompue') ||
+        lower.contains('fermée') ||
+        lower.contains('coupée')) {
+      return const _FriendlyError(
+        title: 'Session interrompue',
+        subtitle: 'Touchez le micro pour reprendre la conversation.',
+        icon: Icons.graphic_eq_rounded,
+      );
+    }
+    return _FriendlyError(
+      title: 'Un souci est survenu',
+      subtitle: text.isEmpty
+          ? 'Touchez le micro pour relancer la session.'
+          : text,
+      icon: Icons.error_outline_rounded,
+    );
+  }
+}
+
+class _InlineErrorNotice extends StatelessWidget {
+  const _InlineErrorNotice({
+    super.key,
+    required this.error,
+    required this.compact,
+    required this.onOpenSettings,
+    required this.onDismiss,
+  });
+
+  final _FriendlyError error;
+  final bool compact;
+  final VoidCallback onOpenSettings;
   final VoidCallback onDismiss;
-  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    final isNarrow = MediaQuery.sizeOf(context).width < 420;
-    final retryButton = onRetry == null
-        ? null
-        : TextButton(
-            onPressed: onRetry,
-            style: TextButton.styleFrom(
-              foregroundColor: colors.error,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              minimumSize: const Size(48, 44),
-            ),
-            child: const Text('Réessayer'),
-          );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpace.lg,
-        0,
-        AppSpace.lg,
-        AppSpace.md,
-      ),
-      child: Semantics(
-        liveRegion: true,
-        child: StudioSurface(
-          radius: AppRadius.md,
-          color: colors.errorSoft,
-          borderColor: colors.error.withValues(alpha: 0.28),
-          padding: const EdgeInsets.fromLTRB(
-            AppSpace.md,
-            AppSpace.xs,
-            AppSpace.xs,
-            AppSpace.xs,
-          ),
-          child: isNarrow && retryButton != null
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: AppSpace.md),
-                          child: Icon(
-                            Icons.error_outline_rounded,
-                            size: 18,
-                            color: colors.error,
-                          ),
-                        ),
-                        const SizedBox(width: AppSpace.sm),
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.only(
-                              top: AppSpace.md,
-                              bottom: AppSpace.xs,
-                            ),
-                            child: Text(
-                              message,
-                              style: AppText.bodySmall.copyWith(
-                                color: colors.error,
-                                fontWeight: FontWeight.w500,
-                                height: 1.35,
-                              ),
-                            ),
-                          ),
-                        ),
-                        StudioIconButton(
-                          icon: Icons.close_rounded,
-                          tooltip: 'Fermer',
-                          semanticLabel: 'Fermer le message d’erreur',
-                          foreground: colors.error,
-                          iconSize: 18,
-                          onPressed: onDismiss,
-                        ),
-                      ],
+    final roseTint = colors.isDark
+        ? const Color(0xFFFDA4AF)
+        : colors.error;
+
+    return Semantics(
+      liveRegion: true,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 340),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(error.icon, size: 17, color: roseTint),
+                const SizedBox(width: AppSpace.sm),
+                Flexible(
+                  child: Text(
+                    error.title,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: AppFonts.sans,
+                      fontSize: compact ? 20 : 23,
+                      height: 1.2,
+                      letterSpacing: -0.25,
+                      fontWeight: FontWeight.w500,
+                      color: colors.ink,
                     ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: AppSpace.xs),
-                        child: retryButton,
-                      ),
-                    ),
-                  ],
-                )
-              : Row(
-                  children: [
-                    Icon(
-                      Icons.error_outline_rounded,
-                      size: 18,
-                      color: colors.error,
-                    ),
-                    const SizedBox(width: AppSpace.sm),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          vertical: AppSpace.sm,
-                        ),
-                        child: Text(
-                          message,
-                          style: AppText.bodySmall.copyWith(
-                            color: colors.error,
-                            fontWeight: FontWeight.w500,
-                            height: 1.35,
-                          ),
-                        ),
-                      ),
-                    ),
-                    ?retryButton,
-                    StudioIconButton(
-                      icon: Icons.close_rounded,
-                      tooltip: 'Fermer',
-                      semanticLabel: 'Fermer le message d’erreur',
-                      foreground: colors.error,
-                      iconSize: 18,
-                      onPressed: onDismiss,
-                    ),
-                  ],
+                  ),
                 ),
+              ],
+            ),
+            const SizedBox(height: AppSpace.sm),
+            Text(
+              error.subtitle,
+              textAlign: TextAlign.center,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: AppText.bodySmall.copyWith(
+                color: colors.inkSoft,
+                fontSize: compact ? 13 : 14,
+                height: 1.48,
+              ),
+            ),
+            SizedBox(height: compact ? AppSpace.sm : AppSpace.md),
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: AppSpace.xs,
+              runSpacing: AppSpace.xs,
+              children: [
+                if (error.needsSettings)
+                  TextButton.icon(
+                    onPressed: onOpenSettings,
+                    style: TextButton.styleFrom(
+                      foregroundColor: colors.accent,
+                      backgroundColor: colors.accentSoft.withValues(
+                        alpha: colors.isDark ? 0.55 : 0.75,
+                      ),
+                      minimumSize: const Size(48, 40),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpace.md,
+                        vertical: AppSpace.xs,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.full),
+                      ),
+                    ),
+                    icon: const Icon(Icons.tune_rounded, size: 15),
+                    label: const Text(
+                      'Paramètres',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                    ),
+                  ),
+                TextButton(
+                  onPressed: onDismiss,
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.inkMuted,
+                    minimumSize: const Size(48, 40),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpace.md,
+                      vertical: AppSpace.xs,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.full),
+                    ),
+                  ),
+                  child: const Text(
+                    'Ignorer',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _ReconnectBanner extends StatelessWidget {
-  const _ReconnectBanner({
-    required this.attempt,
-    required this.maxAttempts,
-    required this.resumable,
+class _FloatingStatusPill extends StatefulWidget {
+  const _FloatingStatusPill._({
+    required this.message,
+    required this.isError,
+    this.onDismiss,
   });
 
-  final int attempt;
-  final int maxAttempts;
-  final bool resumable;
+  factory _FloatingStatusPill.error({
+    required String message,
+    required VoidCallback onDismiss,
+  }) => _FloatingStatusPill._(
+    message: message,
+    isError: true,
+    onDismiss: onDismiss,
+  );
+
+  factory _FloatingStatusPill.reconnecting({
+    required int attempt,
+    required int maxAttempts,
+    required bool resumable,
+  }) => _FloatingStatusPill._(
+    message: resumable
+        ? 'Reprise de session ($attempt/$maxAttempts)…'
+        : 'Reconnexion ($attempt/$maxAttempts)…',
+    isError: false,
+  );
+
+  final String message;
+  final bool isError;
+  final VoidCallback? onDismiss;
+
+  @override
+  State<_FloatingStatusPill> createState() => _FloatingStatusPillState();
+}
+
+class _FloatingStatusPillState extends State<_FloatingStatusPill> {
+  Timer? _autoHide;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleAutoHide();
+  }
+
+  @override
+  void didUpdateWidget(covariant _FloatingStatusPill oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.message != widget.message ||
+        oldWidget.isError != widget.isError) {
+      _autoHide?.cancel();
+      _scheduleAutoHide();
+    }
+  }
+
+  void _scheduleAutoHide() {
+    if (widget.isError && widget.onDismiss != null) {
+      _autoHide = Timer(const Duration(seconds: 4), () {
+        if (mounted) widget.onDismiss?.call();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _autoHide?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    final label = resumable
-        ? 'Reprise de session ($attempt/$maxAttempts)…'
-        : 'Reconnexion ($attempt/$maxAttempts)…';
+    final tint = widget.isError
+        ? (colors.isDark ? const Color(0xFFFDA4AF) : colors.error)
+        : colors.accent;
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppSpace.lg,
         0,
         AppSpace.lg,
-        AppSpace.md,
+        AppSpace.sm,
       ),
       child: Semantics(
         liveRegion: true,
-        child: StudioSurface(
-          radius: AppRadius.md,
-          color: colors.accentSoft,
-          borderColor: colors.accent.withValues(alpha: 0.25),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpace.md,
-            vertical: AppSpace.md,
+        child: Material(
+          color: colors.surfaceRaised.withValues(alpha: 0.94),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.full),
+            side: BorderSide(color: colors.border),
           ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: colors.accent,
-                ),
+          child: InkWell(
+            onTap: widget.onDismiss,
+            borderRadius: BorderRadius.circular(AppRadius.full),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpace.md,
+                vertical: AppSpace.sm,
               ),
-              const SizedBox(width: AppSpace.md),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.label.copyWith(
-                    color: colors.accent,
-                    fontSize: 13,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.isError)
+                    Icon(Icons.info_outline_rounded, size: 15, color: tint)
+                  else
+                    SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.8,
+                        color: tint,
+                      ),
+                    ),
+                  const SizedBox(width: AppSpace.sm),
+                  Flexible(
+                    child: Text(
+                      widget.message,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.caption.copyWith(
+                        color: colors.ink,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1088,7 +1245,11 @@ class _FloatingMicAction extends StatelessWidget {
         colors.speaking,
         false,
       ),
-      LiveSessionUiState.error => ('Réessayer', colors.error, false),
+      LiveSessionUiState.error => (
+        'Touchez pour réessayer',
+        colors.inkSoft,
+        true,
+      ),
       _ => ('Touchez pour parler', colors.inkMuted, true),
     };
 
@@ -1107,6 +1268,7 @@ class _FloatingMicAction extends StatelessWidget {
               onToggle: onToggle,
               isActive: false,
               isConnecting: connecting,
+              hasError: state == LiveSessionUiState.error,
               amplitude: amplitude,
               size: compact ? 54 : 58,
             ),

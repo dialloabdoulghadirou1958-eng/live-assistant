@@ -25,12 +25,14 @@ class MicKey extends StatefulWidget {
     required this.isActive,
     required this.isConnecting,
     required this.amplitude,
+    this.hasError = false,
     this.size = 68,
   });
 
   final VoidCallback onToggle;
   final bool isActive;
   final bool isConnecting;
+  final bool hasError;
   final ValueListenable<double> amplitude;
   final double size;
 
@@ -146,6 +148,7 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
                                   : 0.0,
                               isActive: widget.isActive,
                               isConnecting: widget.isConnecting,
+                              hasError: widget.hasError,
                               isHovered: _hovered,
                               isFocused: _focused,
                               isDark: colors.isDark,
@@ -230,6 +233,7 @@ class _LuminousMicRingPainter extends CustomPainter {
     required this.amplitude,
     required this.isActive,
     required this.isConnecting,
+    required this.hasError,
     required this.isHovered,
     required this.isFocused,
     required this.isDark,
@@ -242,6 +246,7 @@ class _LuminousMicRingPainter extends CustomPainter {
   final double amplitude;
   final bool isActive;
   final bool isConnecting;
+  final bool hasError;
   final bool isHovered;
   final bool isFocused;
   final bool isDark;
@@ -257,11 +262,14 @@ class _LuminousMicRingPainter extends CustomPainter {
 
     const cyanBright = Color(0xFF2FF0FF);
     const violetGlint = Color(0xFFA855F7);
+    const roseTint = Color(0xFFFB7185);
 
     final glowColor = isActive
         ? errorColor
         : isConnecting
         ? cyanBright
+        : hasError
+        ? roseTint
         : accentColor;
 
     // 0. Subtle ambient lift shadow in light mode so the glass disc floats naturally.
@@ -337,6 +345,14 @@ class _LuminousMicRingPainter extends CustomPainter {
                 errorColor.withValues(alpha: 0.88),
                 errorColor.withValues(alpha: 0.72),
               ]
+            : hasError
+            ? [
+                roseTint.withValues(alpha: 0.65),
+                const Color(0xFFFDA4AF).withValues(alpha: 0.38),
+                violetGlint.withValues(alpha: 0.30),
+                roseTint.withValues(alpha: 0.78),
+                roseTint.withValues(alpha: 0.65),
+              ]
             : [
                 cyanBright.withValues(alpha: 0.68),
                 accentColor.withValues(alpha: 0.38),
@@ -357,6 +373,13 @@ class _LuminousMicRingPainter extends CustomPainter {
             ? [
                 Colors.white.withValues(alpha: 0.96),
                 errorColor.withValues(alpha: 0.92),
+                Colors.white.withValues(alpha: 0.96),
+              ]
+            : hasError
+            ? [
+                Colors.white.withValues(alpha: 0.96),
+                const Color(0xFFFDA4AF),
+                roseTint.withValues(alpha: 0.88),
                 Colors.white.withValues(alpha: 0.96),
               ]
             : [
@@ -411,6 +434,7 @@ class _LuminousMicRingPainter extends CustomPainter {
       oldDelegate.amplitude != amplitude ||
       oldDelegate.isActive != isActive ||
       oldDelegate.isConnecting != isConnecting ||
+      oldDelegate.hasError != hasError ||
       oldDelegate.isHovered != isHovered ||
       oldDelegate.isFocused != isFocused ||
       oldDelegate.isDark != isDark ||

@@ -140,8 +140,8 @@ class _VoiceOrbState extends State<VoiceOrb>
   bool _tickerEnabled = true;
 
   bool get _needsContinuousTicker {
-    if (widget.state == LiveSessionUiState.error) return false;
-    if (widget.state == LiveSessionUiState.disconnected) {
+    if (widget.state == LiveSessionUiState.disconnected ||
+        widget.state == LiveSessionUiState.error) {
       return widget.enableIdleMotion;
     }
     return true;
@@ -444,9 +444,17 @@ class _CrystalSpherePainter extends CustomPainter {
       colors.speaking,
       reconnectMix * 0.45,
     )!;
-    cyanCore = Color.lerp(cyanCore, colors.error, errorMix * 0.9)!;
-    violetPeak = Color.lerp(violetPeak, colors.error, errorMix * 0.85)!;
-    magentaGlow = Color.lerp(magentaGlow, colors.errorSoft, errorMix * 0.7)!;
+    cyanCore = Color.lerp(cyanCore, const Color(0xFFFB7185), errorMix * 0.85)!;
+    violetPeak = Color.lerp(
+      violetPeak,
+      const Color(0xFFE11D48),
+      errorMix * 0.65,
+    )!;
+    magentaGlow = Color.lerp(
+      magentaGlow,
+      const Color(0xFFFDA4AF),
+      errorMix * 0.78,
+    )!;
 
     // ------------------------------------------------------------------
     // 1. Grounded floor reflection shadow beneath the glass sphere
@@ -590,20 +598,21 @@ class _CrystalSpherePainter extends CustomPainter {
     // 6. Layered 3D cyan-to-violet audio waveform mesh / silk ribbons
     // ------------------------------------------------------------------
     final speed =
-        0.95 +
-        0.85 * listenMix +
-        1.45 * speakingMix +
-        1.1 * thinkingMix +
-        1.6 * connectingMix +
-        0.5 * reconnectMix;
-    final energy = errorMix > 0.3
-        ? 0.18
-        : (0.54 +
-              0.12 * idleBreath * (1 - activeMix) +
-              0.46 * level * (listenMix + speakingMix) +
-              0.24 * speakingMix +
-              0.16 * thinkingMix +
-              0.12 * connectingMix);
+        (0.95 +
+            0.85 * listenMix +
+            1.45 * speakingMix +
+            1.1 * thinkingMix +
+            1.6 * connectingMix +
+            0.5 * reconnectMix) *
+        (1.0 - 0.55 * errorMix);
+    final baseEnergy =
+        0.54 +
+        0.12 * idleBreath * (1 - activeMix) +
+        0.46 * level * (listenMix + speakingMix) +
+        0.24 * speakingMix +
+        0.16 * thinkingMix +
+        0.12 * connectingMix;
+    final energy = baseEnergy * (1.0 - 0.42 * errorMix);
 
     final waveShader = LinearGradient(
       begin: Alignment.centerLeft,
@@ -712,7 +721,8 @@ class _CrystalSpherePainter extends CustomPainter {
           (math.sin(xNorm * math.pi * 2.15 + t * speed) * 0.42 +
               math.sin(xNorm * math.pi * 1.1 - t * speed * 0.55) * 0.22) *
           rimTaper *
-          (errorMix > 0.3 ? 0.14 : (0.28 + 0.32 * energy));
+          (0.28 + 0.32 * energy) *
+          (1.0 - 0.28 * errorMix);
       final x = center.dx + xNorm * sphereR * 0.99;
       final y = center.dy + coreWave * sphereR * 0.62;
       if (i == 0) {
@@ -722,25 +732,25 @@ class _CrystalSpherePainter extends CustomPainter {
       }
     }
 
-    // Outer cyan glow pass (no MaskFilter.blur needed).
+    // Outer glow pass (no MaskFilter.blur needed).
     _strokePaint
       ..shader = null
       ..strokeWidth = math.max(5.5, 9.0 * unit)
       ..color = cyanCore.withValues(
-        alpha: errorMix > 0.3 ? 0.12 : (0.20 + 0.16 * level),
+        alpha: 0.20 + 0.16 * level - 0.04 * errorMix,
       );
     canvas.drawPath(_wavePath, _strokePaint);
 
-    // Mid turquoise luminous pass.
+    // Mid luminous pass.
     _strokePaint
       ..strokeWidth = math.max(2.6, 4.0 * unit)
-      ..color = cyanCore.withValues(alpha: errorMix > 0.3 ? 0.35 : 0.72);
+      ..color = cyanCore.withValues(alpha: 0.72 - 0.16 * errorMix);
     canvas.drawPath(_wavePath, _strokePaint);
 
-    // Razor-sharp incandescent white-cyan inner filament.
+    // Razor-sharp incandescent inner filament.
     _strokePaint
       ..strokeWidth = math.max(1.2, 1.7 * unit)
-      ..color = Colors.white.withValues(alpha: errorMix > 0.3 ? 0.45 : 0.92);
+      ..color = Colors.white.withValues(alpha: 0.92 - 0.18 * errorMix);
     canvas.drawPath(_wavePath, _strokePaint);
 
     // ------------------------------------------------------------------

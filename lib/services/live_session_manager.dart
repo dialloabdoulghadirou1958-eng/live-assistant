@@ -307,8 +307,8 @@ class LiveSessionManager extends ChangeNotifier {
                     !controller.isConnected) {
                   unawaited(_stopAudioQuietly());
                   _setError(
-                    'Session fermée (code $code). '
-                    'Relancez la conversation.',
+                    'La conversation s’est interrompue. Touchez le micro '
+                    'pour reprendre.',
                   );
                   _setUiState(LiveSessionUiState.error);
                 }
@@ -320,7 +320,7 @@ class LiveSessionManager extends ChangeNotifier {
         if (generation != _sessionGeneration || _isStopping) return null;
         debugPrint('Connect failed (${e.runtimeType})');
         const netMsg =
-            'Connexion impossible. Vérifiez la clé API et le réseau.';
+            'Connexion impossible. Vérifiez votre réseau et votre clé API.';
         _setError(netMsg);
         _setUiState(LiveSessionUiState.error);
         return netMsg;
@@ -554,7 +554,8 @@ class LiveSessionManager extends ChangeNotifier {
               }
             })
             .catchError((Object e) {
-              _setError("Échec de l'envoi (${e.runtimeType}).");
+              debugPrint('WebRTC sendText failed (${e.runtimeType})');
+              _setError('Impossible d’envoyer le message.');
             }),
       );
       return true;
@@ -570,7 +571,8 @@ class LiveSessionManager extends ChangeNotifier {
       controller.sendRealtimeText(text);
       return true;
     } catch (e) {
-      _setError("Échec de l'envoi (${e.runtimeType}).");
+      debugPrint('WebSocket sendText failed (${e.runtimeType})');
+      _setError('Impossible d’envoyer le message.');
       return false;
     }
   }
