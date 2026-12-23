@@ -1,9 +1,5 @@
 import 'package:flutter/services.dart'
-    show
-        DeviceOrientation,
-        SystemChrome,
-        SystemUiMode,
-        SystemUiOverlayStyle;
+    show DeviceOrientation, SystemChrome, SystemUiMode, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import 'app/theme.dart';
@@ -11,6 +7,7 @@ import 'screens/api_key_setup_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/audio_service.dart';
+import 'services/conversation_history_store.dart';
 import 'services/live_audio_service.dart';
 import 'services/live_session_manager.dart';
 import 'services/secure_store.dart';
@@ -26,15 +23,22 @@ Future<void> main() async {
     DeviceOrientation.portraitUp,
     DeviceOrientation.portraitDown,
   ]);
-  final settings = UserSettings(secureStore: FlutterSecureStore());
-  await settings.load();
-  runApp(LiveAssistantApp(settings: settings));
+  final secureStore = FlutterSecureStore();
+  final settings = UserSettings(secureStore: secureStore);
+  final historyStore = ConversationHistoryStore(secureStore: secureStore);
+  await Future.wait([settings.load(), historyStore.load()]);
+  runApp(LiveAssistantApp(settings: settings, historyStore: historyStore));
 }
 
 class LiveAssistantApp extends StatefulWidget {
-  const LiveAssistantApp({super.key, required this.settings});
+  const LiveAssistantApp({
+    super.key,
+    required this.settings,
+    this.historyStore,
+  });
 
   final UserSettings settings;
+  final ConversationHistoryStore? historyStore;
 
   @override
   State<LiveAssistantApp> createState() => _LiveAssistantAppState();
@@ -45,6 +49,7 @@ class _LiveAssistantAppState extends State<LiveAssistantApp> {
   late final LiveSessionManager _manager = LiveSessionManager(
     settings: widget.settings,
     audio: _audio,
+    historyStore: widget.historyStore,
   );
 
   @override

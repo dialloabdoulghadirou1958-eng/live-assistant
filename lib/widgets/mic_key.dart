@@ -133,10 +133,7 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
                   IgnorePointer(
                     child: RepaintBoundary(
                       child: AnimatedBuilder(
-                        animation: Listenable.merge([
-                          _sheen,
-                          widget.amplitude,
-                        ]),
+                        animation: Listenable.merge([_sheen, widget.amplitude]),
                         builder: (context, _) {
                           return CustomPaint(
                             size: Size.square(outerSize),
@@ -275,19 +272,18 @@ class _LuminousMicRingPainter extends CustomPainter {
     // 0. Subtle ambient lift shadow in light mode so the glass disc floats naturally.
     if (!isDark) {
       final shadowPaint = Paint()
-        ..shader = RadialGradient(
-          colors: [
-            const Color(0xFF0A0C16).withValues(alpha: isHovered ? 0.22 : 0.16),
-            const Color(0xFF0A0C16).withValues(alpha: 0.06),
-            Colors.transparent,
-          ],
-          stops: const [0.42, 0.72, 1.0],
-        ).createShader(
-          Rect.fromCircle(
-            center: center.translate(0, 6),
-            radius: r + 14.0,
-          ),
-        );
+        ..shader =
+            RadialGradient(
+              colors: [
+                const Color(0xFF0A0C16)
+                    .withValues(alpha: isHovered ? 0.22 : 0.16),
+                const Color(0xFF0A0C16).withValues(alpha: 0.06),
+                Colors.transparent,
+              ],
+              stops: const [0.42, 0.72, 1.0],
+            ).createShader(
+              Rect.fromCircle(center: center.translate(0, 6), radius: r + 14.0),
+            );
       canvas.drawCircle(center.translate(0, 6), r + 14.0, shadowPaint);
     }
 

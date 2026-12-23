@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../app/atmosphere.dart';
@@ -10,10 +11,12 @@ import '../app/theme.dart';
 import '../models/transcript_entry.dart' show LiveSessionUiState;
 import '../services/live_session_manager.dart';
 import '../services/user_settings.dart';
+import '../services/webrtc/gemini_connection_state.dart' show LiveTransportMode;
 import '../widgets/brand_mark.dart';
+import '../widgets/history_sheet.dart';
 import '../widgets/mic_key.dart';
 import '../widgets/status_line.dart';
-import '../widgets/transcript_sheet.dart';
+import '../widgets/studio_glyphs.dart';
 import '../widgets/voice_orb.dart';
 import 'settings_screen.dart';
 
@@ -126,8 +129,27 @@ class _HomeScreenState extends State<HomeScreen>
     }
   }
 
-  void _openTranscriptSheet() {
-    unawaited(TranscriptSheet.show(context, manager));
+  void _openHistorySheet() {
+    unawaited(HistorySheet.show(context, manager, onNewChat: _startNewChat));
+  }
+
+  Future<void> _startNewChat() async {
+    FocusScope.of(context).unfocus();
+    final archived = await manager.startNewChat();
+    _textController.clear();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(
+            archived
+                ? 'Conversation enregistrée · Nouveau chat prêt.'
+                : 'Nouveau chat prêt.',
+          ),
+        ),
+      );
   }
 
   void _openSettings() {
@@ -187,8 +209,10 @@ class _HomeScreenState extends State<HomeScreen>
                 child: Column(
                   children: [
                     _VoiceTopBar(
-                      showTranscript: connected || hasTranscript,
-                      onTranscript: _openTranscriptSheet,
+                      hasActiveSession: connected || hasTranscript,
+                      hasHistory: manager.history.records.isNotEmpty,
+                      onNewChat: () => unawaited(_startNewChat()),
+                      onHistory: _openHistorySheet,
                       onSettings: _openSettings,
                     ),
                     Expanded(
@@ -224,6 +248,20 @@ class _HomeScreenState extends State<HomeScreen>
                                               manager.audio.outputAmplitude,
                                           interruptionPulse:
                                               manager.interruptionPulse,
+                                          speakerphoneOn:
+                                              manager.speakerphoneOn,
+                                          showWebAndroidWebRtcHint:
+                                              kIsWeb &&
+                                              defaultTargetPlatform ==
+                                                  TargetPlatform.android &&
+                                              manager.transportMode ==
+                                                  LiveTransportMode.webrtc &&
+                                              manager.speakerphoneOn,
+                                          onToggleSpeakerphone: () => unawaited(
+                                            manager.setSpeakerphoneOn(
+                                              !manager.speakerphoneOn,
+                                            ),
+                                          ),
                                         )
                                       : _IdleStage(
                                           key: const ValueKey('idle-stage'),
@@ -346,13 +384,17 @@ class _HomeScreenState extends State<HomeScreen>
 
 class _VoiceTopBar extends StatelessWidget {
   const _VoiceTopBar({
-    required this.showTranscript,
-    required this.onTranscript,
+    required this.hasActiveSession,
+    required this.hasHistory,
+    required this.onNewChat,
+    required this.onHistory,
     required this.onSettings,
   });
 
-  final bool showTranscript;
-  final VoidCallback onTranscript;
+  final bool hasActiveSession;
+  final bool hasHistory;
+  final VoidCallback onNewChat;
+  final VoidCallback onHistory;
   final VoidCallback onSettings;
 
   @override
@@ -360,7 +402,8 @@ class _VoiceTopBar extends StatelessWidget {
     final colors = AppColors.of(context);
     final width = MediaQuery.sizeOf(context).width;
     final compact = width < 600;
-    final hPad = width < 420 ? AppSpace.lg : AppSpace.xxl;
+    final narrow = width < 380;
+    final hPad = narrow ? AppSpace.md : AppSpace.xxl;
 
     return SizedBox(
       height: compact ? 56 : 64,
@@ -371,8 +414,8 @@ class _VoiceTopBar extends StatelessWidget {
             padding: EdgeInsets.symmetric(horizontal: hPad),
             child: Row(
               children: [
-                const BrandMark(size: 26),
-                const SizedBox(width: AppSpace.md),
+                BrandMark(size: narrow ? 24 : 26),
+                SizedBox(width: narrow ? AppSpace.sm : AppSpace.md),
                 Expanded(
                   child: Text(
                     'Live Assistant',
@@ -380,28 +423,18 @@ class _VoiceTopBar extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: AppText.screenTitle.copyWith(
                       color: colors.ink,
-                      fontSize: 16.5,
+                      fontSize: narrow ? 15.5 : 16.5,
                       fontWeight: FontWeight.w500,
                       letterSpacing: -0.25,
                     ),
                   ),
                 ),
-                if (showTranscript) ...[
-                  StudioIconButton(
-                    icon: Icons.subject_rounded,
-                    tooltip: 'Transcription',
-                    semanticLabel: 'Ouvrir la transcription',
-                    onPressed: onTranscript,
-                    iconSize: 20,
-                  ),
-                  const SizedBox(width: AppSpace.xs),
-                ],
-                StudioIconButton(
-                  icon: Icons.tune_rounded,
-                  tooltip: 'Paramètres',
-                  semanticLabel: 'Ouvrir les paramètres',
-                  onPressed: onSettings,
-                  iconSize: 20,
+                TopBarGlassCluster(
+                  hasActiveSession: hasActiveSession,
+                  hasHistory: hasHistory,
+                  onNewChat: onNewChat,
+                  onHistory: onHistory,
+                  onSettings: onSettings,
                 ),
               ],
             ),
@@ -425,6 +458,9 @@ class _LiveStage extends StatelessWidget {
     required this.micAmplitude,
     required this.outputAmplitude,
     required this.interruptionPulse,
+    required this.speakerphoneOn,
+    required this.showWebAndroidWebRtcHint,
+    required this.onToggleSpeakerphone,
   });
 
   final LiveSessionUiState state;
@@ -433,6 +469,9 @@ class _LiveStage extends StatelessWidget {
   final ValueListenable<double> micAmplitude;
   final ValueListenable<double> outputAmplitude;
   final ValueListenable<int> interruptionPulse;
+  final bool speakerphoneOn;
+  final bool showWebAndroidWebRtcHint;
+  final VoidCallback onToggleSpeakerphone;
 
   @override
   Widget build(BuildContext context) {
@@ -515,11 +554,97 @@ class _LiveStage extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (!tinyHeight) ...[
+                  SizedBox(height: compactHeight ? AppSpace.xs : AppSpace.md),
+                  _AudioRouteToggle(
+                    speakerphoneOn: speakerphoneOn,
+                    onTap: onToggleSpeakerphone,
+                  ),
+                  if (showWebAndroidWebRtcHint && !compactHeight) ...[
+                    const SizedBox(height: AppSpace.xs),
+                    Text(
+                      'Son dans l’écouteur ? Passez en WebSocket (Paramètres).',
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.caption.copyWith(
+                        color: colors.inkMuted,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ],
+                ],
               ],
             ),
           ),
         );
       },
+    );
+  }
+}
+
+class _AudioRouteToggle extends StatelessWidget {
+  const _AudioRouteToggle({required this.speakerphoneOn, required this.onTap});
+
+  final bool speakerphoneOn;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final label = speakerphoneOn ? 'Haut-parleur' : 'Écouteur / Casque';
+    final icon = speakerphoneOn
+        ? Icons.volume_up_rounded
+        : Icons.hearing_rounded;
+
+    return Semantics(
+      button: true,
+      toggled: speakerphoneOn,
+      label: speakerphoneOn
+          ? 'Sortie audio : haut-parleur. Touchez pour passer sur l’écouteur.'
+          : 'Sortie audio : écouteur ou casque. Touchez pour activer le haut-parleur.',
+      child: Material(
+        color: colors.surfaceRaised.withValues(alpha: 0.78),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.full),
+          side: BorderSide(
+            color: speakerphoneOn
+                ? colors.accent.withValues(alpha: 0.42)
+                : colors.border,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpace.md,
+              vertical: 7,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: speakerphoneOn ? colors.accent : colors.inkSoft,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.caption.copyWith(
+                    color: speakerphoneOn ? colors.ink : colors.inkSoft,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -841,7 +966,12 @@ class _SilkyInvitationTitleState extends State<_SilkyInvitationTitle>
           dy = -9.0 * p;
           scale = 1.0 - 0.018 * p;
         } else if (v >= 0.85) {
-          final p = const Cubic(0.16, 1.0, 0.3, 1.0).transform((v - 0.85) / 0.15);
+          final p = const Cubic(
+            0.16,
+            1.0,
+            0.3,
+            1.0,
+          ).transform((v - 0.85) / 0.15);
           opacity = p;
           dy = 10.0 * (1.0 - p);
           scale = 0.982 + 0.018 * p;
@@ -908,8 +1038,7 @@ class _FriendlyError {
     if (lower.contains('micro') || lower.contains('permission')) {
       return const _FriendlyError(
         title: 'Accès au micro bloqué',
-        subtitle:
-            'Autorisez le microphone dans les réglages du navigateur ou de l’appareil.',
+        subtitle: 'Autorisez le microphone dans les réglages du navigateur ou de l’appareil.',
         icon: Icons.mic_off_rounded,
       );
     }
@@ -925,14 +1054,36 @@ class _FriendlyError {
         needsSettings: true,
       );
     }
+    if (lower.contains('unknown parameter') ||
+        lower.contains('non compatible') ||
+        lower.contains('utilise websocket') ||
+        lower.contains('invalid_model')) {
+      return const _FriendlyError(
+        title: 'Configuration incompatible',
+        subtitle: 'Sélectionnez un modèle compatible avec ce mode dans les paramètres.',
+        icon: Icons.tune_rounded,
+        needsSettings: true,
+      );
+    }
+    if (lower.contains('webrtc') ||
+        lower.contains('signalisation') ||
+        lower.contains('sdp') ||
+        lower.contains('délai dépassé') ||
+        lower.contains('ice')) {
+      return const _FriendlyError(
+        title: 'Connexion vocale impossible',
+        subtitle: 'Échec de la négociation WebRTC. Réessayez ou passez en WebSocket dans les paramètres.',
+        icon: Icons.wifi_tethering_error_rounded,
+        needsSettings: true,
+      );
+    }
     if (lower.contains('réseau') ||
         lower.contains('connexion impossible') ||
         lower.contains('internet') ||
         lower.contains('reconnexion')) {
       return const _FriendlyError(
         title: 'Connexion impossible',
-        subtitle:
-            'Vérifiez votre accès internet, puis touchez le micro pour réessayer.',
+        subtitle: 'Vérifiez votre accès internet, puis touchez le micro pour réessayer.',
         icon: Icons.wifi_off_rounded,
       );
     }
@@ -972,9 +1123,7 @@ class _InlineErrorNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    final roseTint = colors.isDark
-        ? const Color(0xFFFDA4AF)
-        : colors.error;
+    final roseTint = colors.isDark ? const Color(0xFFFDA4AF) : colors.error;
 
     return Semantics(
       liveRegion: true,
@@ -1044,7 +1193,10 @@ class _InlineErrorNotice extends StatelessWidget {
                     icon: const Icon(Icons.tune_rounded, size: 15),
                     label: const Text(
                       'Paramètres',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 TextButton(

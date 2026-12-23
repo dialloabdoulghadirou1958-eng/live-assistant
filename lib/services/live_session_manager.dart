@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:gemini_live/gemini_live.dart';
 
+import '../models/conversation_record.dart';
 import '../models/transcript_entry.dart';
+import 'audio_echo_guard.dart';
 import 'bandwidth_meter.dart';
+import 'conversation_history_store.dart';
 import 'live_audio_service.dart';
 import 'live_connect_config.dart';
 import 'reconnect_policy.dart';
@@ -12,6 +15,7 @@ import 'user_settings.dart';
 import 'webrtc/gemini_backend_client.dart';
 import 'webrtc/gemini_connection_state.dart';
 import 'webrtc/gemini_diagnostics.dart';
+import 'webrtc/gemini_interaction_service.dart';
 import 'webrtc/gemini_webrtc_transport.dart';
 import 'webrtc/local_gemini_backend.dart';
 import 'webrtc/remote_gemini_backend.dart';
@@ -33,12 +37,22 @@ class LiveSessionManager extends ChangeNotifier {
     GeminiBackendClient? backendClient,
     GeminiWebRTCTransport? webrtcTransport,
     GeminiDiagnostics? diagnostics,
+    ConversationHistoryStore? historyStore,
+    @visibleForTesting this.isWebOverride,
+    @visibleForTesting this.platformOverride,
+    @visibleForTesting DateTime Function()? clock,
   }) : settings_ = settings,
        audio_ = audio,
        _reconnectPolicy = reconnectPolicy ?? JitteredReconnectPolicy(),
        _diagnostics = diagnostics ?? GeminiDiagnostics(),
+       _history = historyStore ?? ConversationHistoryStore(),
+       _ownsHistory = historyStore == null,
+       _echoGuard = AudioEchoGuard(clock: clock),
        _lastSystemInstruction = settings.systemInstruction,
-       _lastTransportMode = settings.transportMode {
+       _lastModel = settings.model,
+       _lastTransportMode = settings.transportMode,
+       _lastSpeakerphoneOn = settings.speakerphoneEnabled,
+       _lastWebBrowserSpeakerFix = settings.webBrowserSpeakerFix {
     _backend = backendClient ?? _buildDefaultBackend(settings, _diagnostics);
     _ownsBackend = backendClient == null;
     _webrtc =
@@ -54,6 +68,8 @@ class LiveSessionManager extends ChangeNotifier {
     _ownsWebRtc = webrtcTransport == null;
     _diagnostics.setTransportMode(settings.transportMode);
     _diagnostics.setBackendKind(_backend.backendKindLabel);
+    unawaited(audio_.setSpeakerphoneOn(settings.speakerphoneEnabled));
+    unawaited(_webrtc.setSpeakerphoneOn(settings.speakerphoneEnabled));
     _webrtc.addListener(_onWebRtcChanged);
     settings_.addListener(_onSettingsChanged);
     final initialKey = _normalizedKey(settings_.apiKey);
@@ -97,16 +113,27 @@ class LiveSessionManager extends ChangeNotifier {
   final LiveAudioService audio_;
   final GeminiLiveReconnectPolicy _reconnectPolicy;
   final GeminiDiagnostics _diagnostics;
+  final ConversationHistoryStore _history;
+  final bool _ownsHistory;
   late final GeminiBackendClient _backend;
   late final bool _ownsBackend;
   late final GeminiWebRTCTransport _webrtc;
   late final bool _ownsWebRtc;
+  @visibleForTesting
+  final bool? isWebOverride;
+  @visibleForTesting
+  final TargetPlatform? platformOverride;
+  final AudioEchoGuard _echoGuard;
 
   GoogleGenAI? _client;
   GeminiLiveSessionController? _controller;
   String? _clientApiKey;
   String _lastSystemInstruction;
+  String _lastModel;
   LiveTransportMode _lastTransportMode;
+  bool _lastSpeakerphoneOn;
+  bool _lastWebBrowserSpeakerFix;
+  bool _activeMicVoiceProcessing = true;
   int _keyGeneration = 0;
   int _sessionGeneration = 0;
   bool _isStarting = false;
@@ -117,6 +144,11 @@ class LiveSessionManager extends ChangeNotifier {
   bool _wasInterrupted = false;
   bool _wasReconnecting = false;
   int? _lastSignature;
+
+  String? _activeConversationId;
+  DateTime? _activeConversationCreatedAt;
+  Timer? _historyFlushTimer;
+  int _conversationCounter = 0;
 
   StreamSubscription<Uint8List>? _incomingAudioSub;
   final BandwidthMeter _wsBandwidth = BandwidthMeter(isEstimated: true);
@@ -178,8 +210,21 @@ class LiveSessionManager extends ChangeNotifier {
   /// Immutable snapshot of current non-sensitive diagnostics.
   GeminiDiagnosticsSnapshot get diagnosticsSnapshot => _diagnostics.snapshot;
 
-  /// Speakerphone state for WebRTC sessions.
-  bool get speakerphoneOn => _webrtc.speakerphoneOn;
+  /// Preferred hands-free loudspeaker state synced across WS and WebRTC.
+  bool get speakerphoneOn => settings_.speakerphoneEnabled;
+
+  /// Whether Android Chrome media-mode speaker routing is active (disables
+  /// Chrome `echoCancellation` earpiece lock and engages [AudioEchoGuard]).
+  bool get isWebAndroidSpeakerWorkaroundActive =>
+      shouldBypassWebVoiceProcessing(
+        isWeb: isWebOverride ?? kIsWeb,
+        platform: platformOverride ?? defaultTargetPlatform,
+        speakerphoneEnabled: settings_.speakerphoneEnabled,
+        webBrowserSpeakerFix: settings_.webBrowserSpeakerFix,
+      );
+
+  /// Whether browser/hardware AEC + NS + AGC should be requested on the mic.
+  bool get useVoiceProcessing => !isWebAndroidSpeakerWorkaroundActive;
 
   /// Live model used by the next connection (user-selectable).
   String get model => settings_.model;
@@ -194,11 +239,18 @@ class LiveSessionManager extends ChangeNotifier {
   @visibleForTesting
   GeminiLiveSessionController? get controllerForTest => _controller;
 
+  /// Test seam: outgoing PCM echo gate active during Chrome Android playback.
+  @visibleForTesting
+  AudioEchoGuard get echoGuardForTest => _echoGuard;
+
   /// Chronological transcript from the active transport.
   List<LiveTranscriptItem> get transcripts =>
       settings_.transportMode == LiveTransportMode.webrtc
       ? _webrtc.transcripts
       : (_controller?.transcripts ?? const []);
+
+  /// Persistent local history store of archived and active conversations.
+  ConversationHistoryStore get history => _history;
 
   LiveAudioService get audio => audio_;
 
@@ -238,6 +290,10 @@ class LiveSessionManager extends ChangeNotifier {
 
       _setError(null);
       _setUiState(LiveSessionUiState.connecting);
+      // Warm up audio output & native audio routing inside the user's tap
+      // gesture before async permission/network prompts suspend gesture trust.
+      unawaited(audio_.setSpeakerphoneOn(settings_.speakerphoneEnabled));
+      unawaited(audio_.prepareForSession());
 
       final micGranted = await audio_.ensureMicPermission();
       if (generation != _sessionGeneration || _isStopping) return null;
@@ -248,8 +304,9 @@ class LiveSessionManager extends ChangeNotifier {
         return msg;
       }
 
-      // Each manual start is a fresh conversation; the controller's own
-      // auto-reconnect (same controller) keeps its history untouched.
+      // Archive any prior session's transcript before clearing for a new
+      // manual start; auto-reconnect keeps the same controller untouched.
+      await _archiveActiveConversation();
       controller.clearHistory();
       _lastSystemInstruction = settings_.systemInstruction;
 
@@ -333,20 +390,13 @@ class LiveSessionManager extends ChangeNotifier {
       }
 
       // Outgoing: mic PCM (16 kHz, mono) -> controller -> Gemini.
-      final micError = await audio_.startMic((chunk) {
-        if (generation != _sessionGeneration ||
-            _isStopping ||
-            !identical(_controller, controller)) {
-          return;
-        }
-        _wsBandwidth.recordSent(
-          BandwidthMeter.estimateWebSocketWireBytes(
-            chunk.length,
-            isOutgoing: true,
-          ),
-        );
-        controller.sendRealtimeAudio(chunk);
-      });
+      final micVoiceProcessing = useVoiceProcessing;
+      _activeMicVoiceProcessing = micVoiceProcessing;
+      _echoGuard.reset();
+      final micError = await audio_.startMic(
+        (chunk) => _forwardMicChunk(chunk, controller, generation),
+        useVoiceProcessing: micVoiceProcessing,
+      );
 
       if (generation != _sessionGeneration ||
           _isStopping ||
@@ -386,6 +436,9 @@ class LiveSessionManager extends ChangeNotifier {
             ),
           );
           if (controller.isInterrupted) return;
+          if (isWebAndroidSpeakerWorkaroundActive) {
+            _echoGuard.notifyModelAudio(amplitude: pcmAmplitude(pcm));
+          }
           audio_.playPcmChunk(pcm);
         },
         onError: (Object e) =>
@@ -412,6 +465,16 @@ class LiveSessionManager extends ChangeNotifier {
       return msg;
     }
 
+    if (!GeminiInteractionService.allowedModels.contains(settings_.model)) {
+      final msg =
+          'Le modèle ${settings_.model} utilise WebSocket. Sélectionnez '
+          'gemini-live-1 ou gemini-live-duplex-1 pour WebRTC.';
+      _diagnostics.recordError('model', msg);
+      _setError(msg);
+      _setUiState(LiveSessionUiState.error);
+      return msg;
+    }
+
     final generation = ++_sessionGeneration;
     _isStarting = true;
     _isStopping = false;
@@ -421,6 +484,9 @@ class LiveSessionManager extends ChangeNotifier {
     try {
       _setError(null);
       _setUiState(LiveSessionUiState.connecting);
+      unawaited(audio_.setSpeakerphoneOn(settings_.speakerphoneEnabled));
+      unawaited(_webrtc.setSpeakerphoneOn(settings_.speakerphoneEnabled));
+      unawaited(audio_.prepareForSession());
 
       final micGranted = await audio_.ensureMicPermission();
       if (generation != _sessionGeneration || _isStopping) return null;
@@ -432,6 +498,8 @@ class LiveSessionManager extends ChangeNotifier {
         _setUiState(LiveSessionUiState.error);
         return msg;
       }
+
+      await _archiveActiveConversation();
 
       final request = GeminiSessionRequest(
         model: settings_.model,
@@ -460,8 +528,70 @@ class LiveSessionManager extends ChangeNotifier {
     }
   }
 
-  Future<void> setSpeakerphoneOn(bool enabled) =>
-      _webrtc.setSpeakerphoneOn(enabled);
+  Future<void> setSpeakerphoneOn(bool enabled) async {
+    await settings_.setSpeakerphoneEnabled(enabled);
+    await Future.wait([
+      audio_.setSpeakerphoneOn(enabled),
+      _webrtc.setSpeakerphoneOn(enabled),
+    ]);
+    await _restartWsMicIfVoiceProcessingChanged();
+  }
+
+  void _forwardMicChunk(
+    Uint8List chunk,
+    GeminiLiveSessionController controller,
+    int generation,
+  ) {
+    if (generation != _sessionGeneration ||
+        _isStopping ||
+        !identical(_controller, controller)) {
+      return;
+    }
+    final gatedChunk = _echoGuard.filterOutgoingPcm(
+      chunk,
+      enabled: isWebAndroidSpeakerWorkaroundActive,
+      modelSpeaking: controller.isModelSpeaking,
+    );
+    _wsBandwidth.recordSent(
+      BandwidthMeter.estimateWebSocketWireBytes(
+        gatedChunk.length,
+        isOutgoing: true,
+      ),
+    );
+    controller.sendRealtimeAudio(gatedChunk);
+  }
+
+  Future<void> _restartWsMicIfVoiceProcessingChanged() async {
+    if (settings_.transportMode != LiveTransportMode.websocket ||
+        !isConnected ||
+        _isStopping) {
+      return;
+    }
+    final controller = _controller;
+    if (controller == null) return;
+    final nextVoiceProcessing = useVoiceProcessing;
+    if (nextVoiceProcessing == _activeMicVoiceProcessing) return;
+
+    final generation = _sessionGeneration;
+    await audio_.stopMic();
+    if (generation != _sessionGeneration ||
+        _isStopping ||
+        !identical(_controller, controller) ||
+        !isConnected) {
+      return;
+    }
+    _activeMicVoiceProcessing = nextVoiceProcessing;
+    if (nextVoiceProcessing) {
+      _echoGuard.reset();
+    }
+    final micError = await audio_.startMic(
+      (chunk) => _forwardMicChunk(chunk, controller, generation),
+      useVoiceProcessing: nextVoiceProcessing,
+    );
+    if (micError != null && generation == _sessionGeneration && !_isStopping) {
+      _setError(micError);
+    }
+  }
 
   void _startWsStatsPolling() {
     _wsStatsTimer?.cancel();
@@ -515,7 +645,51 @@ class LiveSessionManager extends ChangeNotifier {
       _isStopping = false;
     }
     _wasInterrupted = false;
+    _activeMicVoiceProcessing = true;
+    _echoGuard.reset();
+    await _syncCurrentConversationToHistory(flushNow: true);
     _setUiState(LiveSessionUiState.disconnected);
+  }
+
+  /// Archives the current conversation (if non-empty) into [history], stops any
+  /// active session, clears active transcripts/errors, and resets to a fresh
+  /// idle chat ready for the user.
+  ///
+  /// Returns `true` when an existing conversation with messages was archived.
+  Future<bool> startNewChat() async {
+    final hadMessages = transcripts.isNotEmpty;
+    await _archiveActiveConversation();
+    if (isConnected || isConnecting) {
+      await stop();
+    }
+    _controller?.clearHistory();
+    _webrtc.clearTranscripts();
+    _activeConversationId = null;
+    _activeConversationCreatedAt = null;
+    _diagnostics.clearErrors();
+    clearError();
+    if (_uiState != LiveSessionUiState.disconnected) {
+      _setUiState(LiveSessionUiState.disconnected);
+    } else {
+      notifyListeners();
+    }
+    return hadMessages;
+  }
+
+  /// Deletes a saved conversation from [history]. If it corresponds to the
+  /// currently displayed idle transcript, clears the active transcript too.
+  Future<void> deleteSavedConversation(String id) async {
+    final isCurrent = id == _activeConversationId;
+    await _history.deleteRecord(id);
+    if (isCurrent) {
+      _activeConversationId = null;
+      _activeConversationCreatedAt = null;
+      if (!isConnected && !isConnecting) {
+        _controller?.clearHistory();
+        _webrtc.clearTranscripts();
+        notifyListeners();
+      }
+    }
   }
 
   /// Called when the app goes to background or detaches: Android suspends the
@@ -591,9 +765,13 @@ class LiveSessionManager extends ChangeNotifier {
     final interruptedNow = controller.isInterrupted;
     if (interruptedNow && !_wasInterrupted) {
       audio_.flushPlayback();
+      _echoGuard.reset();
       _interruptionPulse.value++;
     }
     _wasInterrupted = interruptedNow;
+    if (controller.isModelSpeaking && isWebAndroidSpeakerWorkaroundActive) {
+      _echoGuard.notifyModelSpeaking(true);
+    }
 
     // Detect exhausted automatic reconnection attempts so the UI never
     // silently stays disconnected after displaying a reconnect notice.
@@ -649,6 +827,9 @@ class LiveSessionManager extends ChangeNotifier {
     );
     if (signature != _lastSignature) {
       _lastSignature = signature;
+      if (transcripts.isNotEmpty) {
+        unawaited(_syncCurrentConversationToHistory(flushNow: false));
+      }
       notifyListeners();
     }
   }
@@ -696,6 +877,9 @@ class LiveSessionManager extends ChangeNotifier {
     if (settings_.transportMode != LiveTransportMode.webrtc || _isStopping) {
       return;
     }
+    if (_webrtc.transcripts.isNotEmpty) {
+      unawaited(_syncCurrentConversationToHistory(flushNow: false));
+    }
     if (_webrtc.isReconnecting &&
         _uiState != LiveSessionUiState.disconnected &&
         _uiState != LiveSessionUiState.error) {
@@ -724,11 +908,41 @@ class LiveSessionManager extends ChangeNotifier {
 
   void _onSettingsChanged() {
     final nextTransport = settings_.transportMode;
-    var transportChanged = false;
-    if (nextTransport != _lastTransportMode) {
+    final nextModel = settings_.model;
+    final nextSpeakerphone = settings_.speakerphoneEnabled;
+    final nextWebFix = settings_.webBrowserSpeakerFix;
+    final transportChanged = nextTransport != _lastTransportMode;
+    final modelChanged = nextModel != _lastModel;
+    final audioRoutingChanged =
+        nextSpeakerphone != _lastSpeakerphoneOn ||
+        nextWebFix != _lastWebBrowserSpeakerFix;
+
+    if (transportChanged) {
       _lastTransportMode = nextTransport;
-      transportChanged = true;
       _diagnostics.setTransportMode(nextTransport);
+    }
+    if (modelChanged) {
+      _lastModel = nextModel;
+    }
+    if (audioRoutingChanged) {
+      _lastSpeakerphoneOn = nextSpeakerphone;
+      _lastWebBrowserSpeakerFix = nextWebFix;
+      unawaited(audio_.setSpeakerphoneOn(nextSpeakerphone));
+      unawaited(_webrtc.setSpeakerphoneOn(nextSpeakerphone));
+      if (isConnected &&
+          settings_.transportMode == LiveTransportMode.websocket) {
+        unawaited(_restartWsMicIfVoiceProcessingChanged());
+      }
+    }
+
+    if (transportChanged || modelChanged) {
+      if (_uiState == LiveSessionUiState.error || _errorMessage != null) {
+        _errorMessage = null;
+        if (_uiState == LiveSessionUiState.error) {
+          _uiState = LiveSessionUiState.disconnected;
+        }
+        _diagnostics.clearErrors();
+      }
       if (isConnected || isConnecting) {
         unawaited(stop());
       }
@@ -751,7 +965,9 @@ class LiveSessionManager extends ChangeNotifier {
           }
         }
       }
-      if (!transportChanged || (!isConnected && !isConnecting)) {
+      if (audioRoutingChanged ||
+          (!transportChanged && !modelChanged) ||
+          (!isConnected && !isConnecting)) {
         notifyListeners();
       }
       return;
@@ -770,7 +986,57 @@ class LiveSessionManager extends ChangeNotifier {
     if (generation != _keyGeneration) return; // superseded by a newer key
     _teardownClient();
     if (key != null) _rebuildClient(key);
+    _errorMessage = null;
+    if (_uiState == LiveSessionUiState.error) {
+      _uiState = LiveSessionUiState.disconnected;
+    }
+    _diagnostics.clearErrors();
     notifyListeners();
+  }
+
+  Future<void> _archiveActiveConversation() async {
+    await _syncCurrentConversationToHistory(flushNow: true);
+    _activeConversationId = null;
+    _activeConversationCreatedAt = null;
+  }
+
+  Future<void> _syncCurrentConversationToHistory({
+    required bool flushNow,
+  }) async {
+    final items = transcripts;
+    if (items.isEmpty) return;
+
+    final now = DateTime.now();
+    _activeConversationCreatedAt ??= items.first.timestamp;
+    _activeConversationId ??=
+        'conv-${now.microsecondsSinceEpoch}-${_conversationCounter++}';
+
+    final messages = <ConversationMessage>[
+      for (final item in items)
+        if (item.text.trim().isNotEmpty)
+          ConversationMessage.fromLiveTranscriptItem(item),
+    ];
+    if (messages.isEmpty) return;
+
+    final record = ConversationRecord(
+      id: _activeConversationId!,
+      title: ConversationRecord.deriveTitle(messages),
+      createdAt: _activeConversationCreatedAt!,
+      updatedAt: now,
+      model: settings_.model,
+      transport: settings_.transportMode.name,
+      messages: List.unmodifiable(messages),
+    );
+    await _history.saveRecord(record, persist: flushNow);
+    if (!flushNow) {
+      _historyFlushTimer?.cancel();
+      _historyFlushTimer = Timer(const Duration(milliseconds: 900), () {
+        unawaited(_history.flush());
+      });
+    } else {
+      _historyFlushTimer?.cancel();
+      _historyFlushTimer = null;
+    }
   }
 
   void _setError(String? message) {
@@ -801,6 +1067,8 @@ class LiveSessionManager extends ChangeNotifier {
     _sessionGeneration++;
     _isStarting = false;
     _isStopping = true;
+    _historyFlushTimer?.cancel();
+    _historyFlushTimer = null;
     _stopWsStatsPolling();
     settings_.removeListener(_onSettingsChanged);
     _webrtc.removeListener(_onWebRtcChanged);
@@ -809,6 +1077,9 @@ class LiveSessionManager extends ChangeNotifier {
     }
     if (_ownsBackend) {
       unawaited(_backend.dispose());
+    }
+    if (_ownsHistory) {
+      _history.dispose();
     }
     _teardownClient();
     _diagnostics.dispose();

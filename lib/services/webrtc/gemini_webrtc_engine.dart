@@ -48,6 +48,7 @@ abstract interface class GeminiWebRtcEngine {
     required List<Map<String, dynamic>> iceServers,
     required GeminiWebRtcEngineCallbacks callbacks,
     Duration iceGatheringTimeout = const Duration(seconds: 4),
+    bool preferSpeaker = true,
   });
 
   /// Applies the remote SDP answer returned by `/v1beta/interactions/{id}:webrtc`.

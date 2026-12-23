@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import '../platform_audio_route.dart';
+import '../web_audio_helper.dart';
 import 'gemini_connection_state.dart';
 import 'gemini_webrtc_engine.dart';
 
@@ -10,23 +12,28 @@ import 'gemini_webrtc_engine.dart';
 ///
 /// Implements the real native WebRTC pipeline required by Gemini Live
 /// Interactions API (`v1beta`):
-/// 1. `RTCPeerConnection` with Google STUN + optional TURN servers.
-/// 2. Microphone capture (`getUserMedia`) with hardware AEC, NS, and AGC.
-/// 3. Local audio RTP track attached via `addTrack` (sendrecv audio).
-/// 4. Ordered `RTCDataChannel` named `"events"`.
-/// 5. SDP offer creation + bounded ICE candidate gathering for non-trickle
+/// 1. Configures Android `AudioSwitchManager` + iOS `AVAudioSession` BEFORE
+///    acquiring the mic so audio defaults to hands-free loudspeaker (or a
+///    connected Bluetooth/wired headset) instead of the quiet earpiece.
+/// 2. `RTCPeerConnection` with Google STUN + optional TURN servers.
+/// 3. Microphone capture (`getUserMedia`) with hardware AEC, NS, and AGC.
+/// 4. Local audio RTP track attached via `addTrack` (sendrecv audio).
+/// 5. Ordered `RTCDataChannel` named `"events"`.
+/// 6. SDP offer creation + bounded ICE candidate gathering for non-trickle
 ///    HTTP signaling (`POST /v1beta/interactions/{id}:webrtc`).
-/// 6. Remote SDP answer application (`setRemoteDescription`).
-/// 7. Remote audio track attachment for native WebRTC playback + speakerphone
+/// 7. Remote SDP answer application (`setRemoteDescription`).
+/// 8. Remote audio track attachment for native/web playback + speakerphone
 ///    routing.
-/// 8. Deterministic teardown of tracks, senders, DataChannel, and PC.
+/// 9. Deterministic teardown of tracks, senders, DataChannel, and PC.
 class FlutterWebRtcEngine implements GeminiWebRtcEngine {
   RTCPeerConnection? _peerConnection;
   RTCDataChannel? _eventsChannel;
   MediaStream? _localStream;
   MediaStream? _remoteStream;
   MediaStreamTrack? _localAudioTrack;
+  RTCVideoRenderer? _remoteAudioRenderer;
   bool _reportedFirstRemoteAudio = false;
+  bool _preferSpeaker = true;
   bool _closed = false;
 
   /// Label mandated by Gemini Live Interactions API WebRTC specification.
@@ -37,10 +44,14 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
     required List<Map<String, dynamic>> iceServers,
     required GeminiWebRtcEngineCallbacks callbacks,
     Duration iceGatheringTimeout = const Duration(seconds: 4),
+    bool preferSpeaker = true,
   }) async {
     _closed = false;
     _reportedFirstRemoteAudio = false;
+    _preferSpeaker = preferSpeaker;
     callbacks.onConnectionPhase(WebRtcConnectionPhase.initializing);
+
+    await _configurePreSessionAudio(preferSpeaker: preferSpeaker);
 
     final configuration = <String, dynamic>{
       'iceServers': iceServers,
@@ -70,30 +81,41 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
       callbacks.onConnectionPhase(_mapConnectionState(state));
     };
 
+    if (kIsWeb) {
+      final renderer = RTCVideoRenderer();
+      await renderer.initialize();
+      if (_closed) {
+        await renderer.dispose();
+        throw StateError('WebRTC engine closed during renderer init.');
+      }
+      renderer.muted = false;
+      _remoteAudioRenderer = renderer;
+    }
+
     pc.onTrack = (RTCTrackEvent event) {
       if (_closed) return;
       if (event.track.kind == 'audio') {
-        if (event.streams.isNotEmpty) {
-          _remoteStream = event.streams.first;
-        }
         event.track.enabled = true;
-        callbacks.onRemoteAudioPhase(MediaTrackPhase.active);
-        if (!_reportedFirstRemoteAudio) {
-          _reportedFirstRemoteAudio = true;
-          callbacks.onFirstRemoteAudio();
-        }
+        unawaited(
+          _attachRemoteAudio(
+            stream: event.streams.isNotEmpty ? event.streams.first : null,
+            track: event.track,
+            callbacks: callbacks,
+          ),
+        );
       }
     };
 
     pc.onAddStream = (MediaStream stream) {
       if (_closed) return;
       if (stream.getAudioTracks().isNotEmpty) {
-        _remoteStream = stream;
-        callbacks.onRemoteAudioPhase(MediaTrackPhase.active);
-        if (!_reportedFirstRemoteAudio) {
-          _reportedFirstRemoteAudio = true;
-          callbacks.onFirstRemoteAudio();
-        }
+        unawaited(
+          _attachRemoteAudio(
+            stream: stream,
+            track: stream.getAudioTracks().first,
+            callbacks: callbacks,
+          ),
+        );
       }
     };
 
@@ -131,6 +153,9 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
       _localAudioTrack!.enabled = true;
       await pc.addTrack(_localAudioTrack!, stream);
       callbacks.onMicTrackPhase(MediaTrackPhase.active);
+      // AudioSwitchManager starts inside getUserMedia on Android; enforce our
+      // preferred output route immediately before SDP exchange.
+      await setSpeakerphoneOn(_preferSpeaker);
     } catch (e) {
       callbacks.onMicTrackPhase(MediaTrackPhase.error);
       rethrow;
@@ -181,6 +206,50 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
     return sdp;
   }
 
+  Future<void> _configurePreSessionAudio({required bool preferSpeaker}) async {
+    if (kIsWeb) {
+      WebAudioHelper.preparePlayAndRecord();
+      return;
+    }
+    try {
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        await Helper.setAndroidAudioConfiguration(
+          AndroidAudioConfiguration(
+            manageAudioFocus: true,
+            androidAudioMode: AndroidAudioMode.inCommunication,
+            androidAudioFocusMode: AndroidAudioFocusMode.gain,
+            androidAudioStreamType: AndroidAudioStreamType.voiceCall,
+            androidAudioAttributesUsageType:
+                AndroidAudioAttributesUsageType.voiceCommunication,
+            androidAudioAttributesContentType:
+                AndroidAudioAttributesContentType.speech,
+            forceHandleAudioRouting: true,
+          ),
+        );
+      } else if (defaultTargetPlatform == TargetPlatform.iOS) {
+        await Helper.setAppleAudioConfiguration(
+          AppleAudioConfiguration(
+            appleAudioCategory: AppleAudioCategory.playAndRecord,
+            appleAudioCategoryOptions: {
+              if (preferSpeaker) AppleAudioCategoryOption.defaultToSpeaker,
+              AppleAudioCategoryOption.allowBluetooth,
+              AppleAudioCategoryOption.allowBluetoothA2DP,
+              AppleAudioCategoryOption.allowAirPlay,
+            },
+            appleAudioMode: preferSpeaker
+                ? AppleAudioMode.videoChat
+                : AppleAudioMode.voiceChat,
+          ),
+        );
+      }
+      await PlatformAudioRoute.configureVoiceRoute(
+        preferSpeaker: preferSpeaker,
+      );
+    } catch (e) {
+      debugPrint('WebRTC pre-session audio config failed (${e.runtimeType})');
+    }
+  }
+
   @override
   Future<void> applyAnswer(String sdpAnswer) async {
     final pc = _peerConnection;
@@ -212,9 +281,15 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
 
   @override
   Future<void> setSpeakerphoneOn(bool enabled) async {
+    _preferSpeaker = enabled;
     if (kIsWeb) return;
     try {
-      await Helper.setSpeakerphoneOn(enabled);
+      if (enabled) {
+        await Helper.setSpeakerphoneOnButPreferBluetooth();
+      } else {
+        await Helper.setSpeakerphoneOn(false);
+      }
+      await PlatformAudioRoute.configureVoiceRoute(preferSpeaker: enabled);
     } catch (e) {
       debugPrint('Speakerphone toggle failed (${e.runtimeType})');
     }
@@ -311,6 +386,16 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
 
     final remoteStream = _remoteStream;
     _remoteStream = null;
+    final renderer = _remoteAudioRenderer;
+    _remoteAudioRenderer = null;
+    if (renderer != null) {
+      try {
+        renderer.srcObject = null;
+      } catch (_) {}
+      try {
+        await renderer.dispose();
+      } catch (_) {}
+    }
     if (remoteStream != null) {
       await _disposeStream(remoteStream);
     }
@@ -330,6 +415,48 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
       try {
         await pc.dispose();
       } catch (_) {}
+    }
+
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await Helper.clearAndroidCommunicationDevice();
+      } catch (_) {}
+    }
+    await PlatformAudioRoute.clearVoiceRoute();
+    WebAudioHelper.resetAudioSession();
+  }
+
+  Future<void> _attachRemoteAudio({
+    required MediaStream? stream,
+    required MediaStreamTrack track,
+    required GeminiWebRtcEngineCallbacks callbacks,
+  }) async {
+    if (_closed) return;
+    var target = stream;
+    if (target == null) {
+      target = await createLocalMediaStream('remote-audio');
+      await target.addTrack(track);
+      if (_closed) {
+        await _disposeStream(target);
+        return;
+      }
+    }
+    _remoteStream = target;
+    // On Flutter Web, `flutter_webrtc` creates/plays the hidden `<audio>` DOM
+    // element when a MediaStream is bound to `RTCVideoRenderer.srcObject`.
+    final renderer = _remoteAudioRenderer;
+    if (kIsWeb && renderer != null) {
+      renderer.muted = false;
+      renderer.srcObject = target;
+      unawaited(renderer.setVolume(1.0));
+    }
+    // Re-enforce speakerphone/Bluetooth routing as soon as remote audio starts
+    // (AudioSwitchManager / AVAudioSession re-activates inside onTrack).
+    await setSpeakerphoneOn(_preferSpeaker);
+    callbacks.onRemoteAudioPhase(MediaTrackPhase.active);
+    if (!_reportedFirstRemoteAudio) {
+      _reportedFirstRemoteAudio = true;
+      callbacks.onFirstRemoteAudio();
     }
   }
 

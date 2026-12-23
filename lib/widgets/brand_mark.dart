@@ -115,10 +115,9 @@ class _OrbBrandMarkPainter extends CustomPainter {
       for (var i = 0; i <= samples; i++) {
         final u = i / samples;
         final xNorm = u * 2.0 - 1.0;
-        final rimTaper = math.pow(
-          (1.0 - xNorm * xNorm).clamp(0.0, 1.0),
-          0.36,
-        ).toDouble();
+        final rimTaper = math
+            .pow((1.0 - xNorm * xNorm).clamp(0.0, 1.0), 0.36)
+            .toDouble();
         final leftArch = math.exp(-math.pow((xNorm + 0.48) / 0.28, 2));
         final rightArch = math.exp(-math.pow((xNorm - 0.44) / 0.30, 2));
         final wingLift =
@@ -160,10 +159,9 @@ class _OrbBrandMarkPainter extends CustomPainter {
     for (var i = 0; i <= samples; i++) {
       final u = i / samples;
       final xNorm = u * 2.0 - 1.0;
-      final rimTaper = math.pow(
-        (1.0 - xNorm * xNorm).clamp(0.0, 1.0),
-        0.32,
-      ).toDouble();
+      final rimTaper = math
+          .pow((1.0 - xNorm * xNorm).clamp(0.0, 1.0), 0.32)
+          .toDouble();
       final coreWave =
           (math.sin(xNorm * math.pi * 2.15 - 0.25) * 0.16 +
               math.sin(xNorm * math.pi * 3.8 + 0.9) * 0.06) *

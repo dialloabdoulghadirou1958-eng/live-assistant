@@ -99,10 +99,7 @@ class _SettingsViewState extends State<SettingsView> {
       onTap: () => FocusScope.of(context).unfocus(),
       child: Column(
         children: [
-          _SettingsTopBar(
-            title: 'Paramètres',
-            onBack: widget.onBack,
-          ),
+          _SettingsTopBar(title: 'Paramètres', onBack: widget.onBack),
           const HairlineDivider(),
           Expanded(
             child: ListenableBuilder(
@@ -124,9 +121,7 @@ class _SettingsViewState extends State<SettingsView> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const StudioSectionHeader(
-                              title: 'Voix et langue',
-                            ),
+                            const StudioSectionHeader(title: 'Voix et langue'),
                             _buildVoiceGroup(colors),
                             const SizedBox(height: AppSpace.section),
                             const StudioSectionHeader(
@@ -163,7 +158,6 @@ class _SettingsViewState extends State<SettingsView> {
       ),
     );
   }
-
 
   // ---------------------------------------------------------------------
   // 1. Voix et langue
@@ -204,6 +198,20 @@ class _SettingsViewState extends State<SettingsView> {
               selected: settings.language,
               onSelect: (v) async => settings.setLanguage(v),
             ),
+          ),
+          const HairlineDivider(indent: AppSpace.lg, endIndent: AppSpace.lg),
+          _AudioSwitchRow(
+            title: 'Sortie haut-parleur',
+            subtitle: 'Active le haut-parleur mains libres dès le début de la session (casque et Bluetooth prioritaires).',
+            value: settings.speakerphoneEnabled,
+            onChanged: settings.setSpeakerphoneEnabled,
+          ),
+          const HairlineDivider(indent: AppSpace.lg, endIndent: AppSpace.lg),
+          _AudioSwitchRow(
+            title: 'Haut-parleur Chrome Android',
+            subtitle: 'Évite le basculement sur l’écouteur d’oreille dans le navigateur. Désactivez si vous utilisez un casque.',
+            value: settings.webBrowserSpeakerFix,
+            onChanged: settings.setWebBrowserSpeakerFix,
           ),
         ],
       ),
@@ -258,7 +266,24 @@ class _SettingsViewState extends State<SettingsView> {
                 const SizedBox(height: AppSpace.md),
                 _TransportSelector(
                   mode: settings.transportMode,
-                  onChanged: (m) => settings.setTransportMode(m),
+                  onChanged: (m) async {
+                    await settings.setTransportMode(m);
+                    if (m == LiveTransportMode.webrtc &&
+                        !GeminiInteractionService.allowedModels.contains(
+                          settings.model,
+                        )) {
+                      await settings.setModel('gemini-live-1');
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Modèle basculé sur gemini-live-1 (compatible WebRTC).',
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                  },
                 ),
                 if (settings.transportMode == LiveTransportMode.webrtc &&
                     !GeminiInteractionService.allowedModels.contains(
@@ -599,6 +624,15 @@ class _SettingsViewState extends State<SettingsView> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _DiagnosticRow('Transport', manager.activeTransportLabel),
+              const HairlineDivider(),
+              _DiagnosticRow(
+                'Sortie audio',
+                manager.isWebAndroidSpeakerWorkaroundActive
+                    ? 'Haut-parleur (mode média)'
+                    : (manager.speakerphoneOn
+                          ? 'Haut-parleur'
+                          : 'Écouteur / Casque'),
+              ),
               const HairlineDivider(),
               _DiagnosticRow('État', stateLabel),
               const HairlineDivider(),
@@ -1143,6 +1177,66 @@ class _NavRow extends StatelessWidget {
                 Icons.chevron_right_rounded,
                 size: 20,
                 color: colors.inkMuted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AudioSwitchRow extends StatelessWidget {
+  const _AudioSwitchRow({
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return InkWell(
+      onTap: () => onChanged(!value),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 60),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpace.lg,
+            vertical: AppSpace.md,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      style: AppText.title.copyWith(color: colors.ink),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.bodySmall.copyWith(color: colors.inkSoft),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpace.md),
+              Switch.adaptive(
+                value: value,
+                activeTrackColor: colors.accent,
+                onChanged: onChanged,
               ),
             ],
           ),

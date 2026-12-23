@@ -93,7 +93,11 @@ class GeminiTokenService {
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw GeminiBackendException(
-        'Échec d’émission du jeton temporaire (HTTP ${response.statusCode}).',
+        _extractSafeError(
+          response.body,
+          fallback:
+              'Échec d’émission du jeton temporaire (HTTP ${response.statusCode}).',
+        ),
         statusCode: response.statusCode,
         code: 'HTTP_${response.statusCode}',
       );
@@ -126,7 +130,7 @@ class GeminiTokenService {
     }
 
     DateTime expiresAt = requestedExpiry;
-    final rawExpiry = decoded['expire_time'];
+    final rawExpiry = decoded['expire_time'] ?? decoded['expires_at'];
     if (rawExpiry is String && rawExpiry.trim().isNotEmpty) {
       final parsed = DateTime.tryParse(rawExpiry.trim());
       if (parsed != null) {
@@ -140,6 +144,24 @@ class GeminiTokenService {
       expiresAt: expiresAt,
       resourceName: (decoded['name'] as String?)?.trim(),
     );
+  }
+
+  String _extractSafeError(String body, {required String fallback}) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) {
+        final err = decoded['error'];
+        if (err is Map<String, dynamic> && err['message'] is String) {
+          return sanitizeSensitiveMessage(err['message'] as String);
+        }
+        if (decoded['message'] is String) {
+          return sanitizeSensitiveMessage(decoded['message'] as String);
+        }
+      }
+    } catch (_) {
+      // Ignore non-JSON error bodies.
+    }
+    return fallback;
   }
 
   /// Best-effort token revocation via `DELETE /v1beta/interactions/{id}/auth_tokens/{token}`.

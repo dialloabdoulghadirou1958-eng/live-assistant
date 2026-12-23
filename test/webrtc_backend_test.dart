@@ -57,6 +57,14 @@ void main() {
             final body = jsonDecode(req.body) as Map<String, dynamic>;
             expect(body['store'], isFalse);
             expect(body['model'], 'gemini-live-1');
+            final genConfig = body['generation_config'] as Map<String, dynamic>;
+            final speechList = genConfig['speech_config'] as List<dynamic>;
+            expect(speechList, hasLength(1));
+            final speech = speechList.single as Map<String, dynamic>;
+            expect(speech['language'], 'fr-FR');
+            expect(speech['voice'], 'Puck');
+            expect(speech, isNot(contains('language_code')));
+            expect(speech, isNot(contains('voice_config')));
             expect(req.headers['x-goog-api-key'], 'dev-key');
             expect(req.url.queryParameters, isNot(contains('key')));
             return http.Response(
@@ -152,6 +160,21 @@ void main() {
           ),
         ),
         throwsA(isA<GeminiBackendException>()),
+      );
+      expect(
+        () => withKey.createSession(
+          const GeminiSessionRequest(
+            model: 'gemini-4-live',
+            systemInstruction: 'Test',
+          ),
+        ),
+        throwsA(
+          isA<GeminiBackendException>().having(
+            (e) => e.code,
+            'code',
+            'INVALID_MODEL',
+          ),
+        ),
       );
 
       await noKey.dispose();

@@ -40,10 +40,12 @@ class GeminiInteractionService {
   final Duration timeout;
 
   /// Models verified for Live Interactions API (`v1beta`).
+  ///
+  /// Note: `gemini-4-live` and `gemini-3.8-live-extended-thinking` operate
+  /// over `BidiGenerateContent` WebSocket rather than `/v1beta/interactions`.
   static const Set<String> allowedModels = {
     'gemini-live-1',
     'gemini-live-duplex-1',
-    'gemini-4-live',
   };
 
   static const int maxSystemInstructionLength = 16000;
@@ -62,7 +64,8 @@ class GeminiInteractionService {
     final model = request.model.trim();
     if (model.isEmpty || !allowedModels.contains(model)) {
       throw GeminiBackendException(
-        'Modèle non compatible avec Live Interactions API ($model).',
+        'Le modèle $model utilise WebSocket. Sélectionnez gemini-live-1 ou '
+        'gemini-live-duplex-1 pour WebRTC.',
         code: 'INVALID_MODEL',
       );
     }
@@ -85,20 +88,18 @@ class GeminiInteractionService {
       if (instruction.isNotEmpty) 'system_instruction': instruction,
     };
 
-    // Pass speech config when caller provided a voice or language code.
-    if ((request.voice != null && request.voice!.trim().isNotEmpty) ||
-        (request.languageCode != null &&
-            request.languageCode!.trim().isNotEmpty)) {
+    // Official Interactions API v1beta uses `speech_config` as an array of
+    // `{ language, voice }` objects inside `generation_config`.
+    final voice = request.voice?.trim() ?? '';
+    final language = request.languageCode?.trim() ?? '';
+    if (voice.isNotEmpty || language.isNotEmpty) {
       body['generation_config'] = {
-        'speech_config': {
-          if (request.languageCode != null &&
-              request.languageCode!.trim().isNotEmpty)
-            'language_code': request.languageCode!.trim(),
-          if (request.voice != null && request.voice!.trim().isNotEmpty)
-            'voice_config': {
-              'prebuilt_voice_config': {'voice_name': request.voice!.trim()},
-            },
-        },
+        'speech_config': [
+          {
+            if (language.isNotEmpty) 'language': language,
+            if (voice.isNotEmpty) 'voice': voice,
+          },
+        ],
       };
     }
 

@@ -21,6 +21,8 @@ class UserSettings extends ChangeNotifier {
   static const _systemInstructionKey = 'gemini_system_instruction';
   static const _modelKey = 'gemini_live_model';
   static const _transportModeKey = 'gemini_transport_mode';
+  static const _speakerphoneKey = 'audio_speakerphone_enabled';
+  static const _webBrowserSpeakerFixKey = 'audio_web_browser_speaker_fix';
 
   /// Optional development-only API key supplied externally via
   /// `--dart-define=GEMINI_DEV_API_KEY=...` (never hardcoded in source).
@@ -55,13 +57,14 @@ class UserSettings extends ChangeNotifier {
     'Leda': 'Jeune et lumineux',
     'Orus': 'Posé et assuré',
     'Zephyr': 'Net et amical',
+    'Fola': 'Naturel et expressif (défaut Live)',
   };
 
   /// Selectable Live models. [defaultModel] is the primary model; the two
   /// others are optional secondary models the user can switch to in the
   /// settings screen.
   static const knownModels = <String, String>{
-    defaultModel: 'Modèle principal · conversation temps réel',
+    defaultModel: 'WebSocket · modèle principal temps réel',
     'gemini-live-1': 'WebRTC & WS · réactivité maximale (GA)',
     'gemini-live-duplex-1': 'WebRTC v1beta · full-duplex audio continu',
     'gemini-3.8-live-extended-thinking': 'WebSocket · raisonnement approfondi',
@@ -87,6 +90,8 @@ class UserSettings extends ChangeNotifier {
   LiveTransportMode _transportMode = LiveTransportMode.websocket;
   ThemeMode _themeMode = ThemeMode.dark;
   String _systemInstruction = defaultSystemInstruction;
+  bool _speakerphoneEnabled = true;
+  bool _webBrowserSpeakerFix = true;
 
   String? get apiKey => _apiKey;
 
@@ -103,7 +108,7 @@ class UserSettings extends ChangeNotifier {
   bool get hasRemoteBackend =>
       remoteBackendUrlFromEnvironment.trim().isNotEmpty;
 
-  bool get hasApiKey => _apiKey != null && _apiKey!.trim().isNotEmpty;
+  bool get hasApiKey => effectiveApiKey != null && effectiveApiKey!.isNotEmpty;
   bool get loaded => _loaded;
   bool get testingKey => _testingKey;
   bool? get lastKeyTestSucceeded => _lastKeyTestSucceeded;
@@ -113,6 +118,8 @@ class UserSettings extends ChangeNotifier {
   LiveTransportMode get transportMode => _transportMode;
   ThemeMode get themeMode => _themeMode;
   String get systemInstruction => _systemInstruction;
+  bool get speakerphoneEnabled => _speakerphoneEnabled;
+  bool get webBrowserSpeakerFix => _webBrowserSpeakerFix;
 
   static const languages = <String, String>{
     'fr-FR': 'Français (France)',
@@ -151,6 +158,14 @@ class UserSettings extends ChangeNotifier {
     _systemInstruction =
         (await secureStore_.read(_systemInstructionKey)) ??
         defaultSystemInstruction;
+    final rawSpeaker = await secureStore_.read(_speakerphoneKey);
+    if (rawSpeaker != null) {
+      _speakerphoneEnabled = rawSpeaker != 'false';
+    }
+    final rawWebFix = await secureStore_.read(_webBrowserSpeakerFixKey);
+    if (rawWebFix != null) {
+      _webBrowserSpeakerFix = rawWebFix != 'false';
+    }
     _loaded = true;
     notifyListeners();
   }
@@ -224,6 +239,24 @@ class UserSettings extends ChangeNotifier {
         ? defaultSystemInstruction
         : value.trim();
     await secureStore_.write(_systemInstructionKey, _systemInstruction);
+    notifyListeners();
+  }
+
+  /// Persists whether hands-free loudspeaker routing is preferred over the
+  /// earpiece (Bluetooth/wired headsets still take priority when connected).
+  Future<void> setSpeakerphoneEnabled(bool enabled) async {
+    if (_speakerphoneEnabled == enabled) return;
+    _speakerphoneEnabled = enabled;
+    await secureStore_.write(_speakerphoneKey, enabled.toString());
+    notifyListeners();
+  }
+
+  /// Persists Chrome Android loudspeaker media-mode workaround (disables
+  /// browser `echoCancellation` VoIP earpiece lock and enables echo gating).
+  Future<void> setWebBrowserSpeakerFix(bool enabled) async {
+    if (_webBrowserSpeakerFix == enabled) return;
+    _webBrowserSpeakerFix = enabled;
+    await secureStore_.write(_webBrowserSpeakerFixKey, enabled.toString());
     notifyListeners();
   }
 }

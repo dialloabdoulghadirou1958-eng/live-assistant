@@ -22,12 +22,31 @@ abstract class LiveAudioService {
 
   bool get isRecording;
 
+  /// Whether hands-free loudspeaker routing is preferred over the earpiece.
+  bool get speakerphoneOn;
+
+  /// Pre-warms audio playback / browser audio session synchronously inside
+  /// the user's tap gesture before async permission or network steps run.
+  Future<void> prepareForSession();
+
+  /// Updates loudspeaker vs. earpiece preference (and reapplies native routing
+  /// when a session is active).
+  Future<void> setSpeakerphoneOn(bool enabled);
+
   /// Checks/requests mic permission. Returns true when granted.
   Future<bool> ensureMicPermission();
 
   /// Starts streaming mic PCM into [onChunk]. Returns null on success,
   /// or a user-facing error message on failure.
-  Future<String?> startMic(void Function(Uint8List chunk) onChunk);
+  ///
+  /// When [useVoiceProcessing] is `true` (default), hardware/browser
+  /// `echoCancel`, `noiseSuppress`, and `autoGain` are enabled. Setting it to
+  /// `false` avoids Chrome Android's `MODE_IN_COMMUNICATION` earpiece lock
+  /// when paired with caller-side echo gating.
+  Future<String?> startMic(
+    void Function(Uint8List chunk) onChunk, {
+    bool useVoiceProcessing = true,
+  });
 
   Future<void> stopMic();
 

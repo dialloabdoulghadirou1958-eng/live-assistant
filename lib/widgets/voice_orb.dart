@@ -203,8 +203,8 @@ class _VoiceOrbState extends State<VoiceOrb>
     final out = (widget.outputAmplitude?.value ?? 0).clamp(0.0, 1.0);
     return switch (widget.state) {
       LiveSessionUiState.listening => (mic * 1.35).clamp(0.0, 1.0),
-      LiveSessionUiState.modelSpeaking => (math.max(out, mic * 0.12) * 1.3)
-          .clamp(0.0, 1.0),
+      LiveSessionUiState.modelSpeaking =>
+        (math.max(out, mic * 0.12) * 1.3).clamp(0.0, 1.0),
       LiveSessionUiState.thinking => 0.28,
       LiveSessionUiState.connecting => 0.22,
       LiveSessionUiState.reconnecting => 0.20,
@@ -434,16 +434,8 @@ class _CrystalSpherePainter extends CustomPainter {
       const Color(0xFFF0ABFC),
       speakingMix * 0.55,
     )!;
-    cyanCore = Color.lerp(
-      cyanCore,
-      colors.speaking,
-      reconnectMix * 0.72,
-    )!;
-    violetPeak = Color.lerp(
-      violetPeak,
-      colors.speaking,
-      reconnectMix * 0.45,
-    )!;
+    cyanCore = Color.lerp(cyanCore, colors.speaking, reconnectMix * 0.72)!;
+    violetPeak = Color.lerp(violetPeak, colors.speaking, reconnectMix * 0.45)!;
     cyanCore = Color.lerp(cyanCore, const Color(0xFFFB7185), errorMix * 0.85)!;
     violetPeak = Color.lerp(
       violetPeak,
@@ -473,11 +465,11 @@ class _CrystalSpherePainter extends CustomPainter {
       ..shader = RadialGradient(
         colors: [
           violetPeak.withValues(alpha: reflAlpha),
-        indigoDeep.withValues(alpha: reflAlpha * 0.42),
-        Colors.transparent,
-      ],
-      stops: const [0.0, 0.52, 1.0],
-    ).createShader(Rect.fromCircle(center: Offset.zero, radius: shadowRx));
+          indigoDeep.withValues(alpha: reflAlpha * 0.42),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.52, 1.0],
+      ).createShader(Rect.fromCircle(center: Offset.zero, radius: shadowRx));
     canvas.drawCircle(Offset.zero, shadowRx, _fillPaint);
     canvas.restore();
     _fillPaint.shader = null;
@@ -545,15 +537,18 @@ class _CrystalSpherePainter extends CustomPainter {
 
     // Subtle internal bottom violet caustic bounce (as in reference photo).
     final bounceCenter = Offset(center.dx, center.dy + sphereR * 0.72);
-    _fillPaint.shader = RadialGradient(
-      radius: 0.85,
-      colors: [
-        magentaGlow.withValues(alpha: 0.24 + 0.14 * activeMix),
-        violetPeak.withValues(alpha: 0.16 + 0.1 * activeMix),
-        Colors.transparent,
-      ],
-      stops: const [0.0, 0.48, 1.0],
-    ).createShader(Rect.fromCircle(center: bounceCenter, radius: sphereR * 0.92));
+    _fillPaint.shader =
+        RadialGradient(
+          radius: 0.85,
+          colors: [
+            magentaGlow.withValues(alpha: 0.24 + 0.14 * activeMix),
+            violetPeak.withValues(alpha: 0.16 + 0.1 * activeMix),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.48, 1.0],
+        ).createShader(
+          Rect.fromCircle(center: bounceCenter, radius: sphereR * 0.92),
+        );
     canvas.drawCircle(bounceCenter, sphereR * 0.92, _fillPaint);
     _fillPaint.shader = null;
 
@@ -562,14 +557,17 @@ class _CrystalSpherePainter extends CustomPainter {
       center.dx - sphereR * 0.15,
       center.dy - sphereR * 0.78,
     );
-    _fillPaint.shader = RadialGradient(
-      colors: [
-        Colors.white.withValues(alpha: colors.isDark ? 0.18 : 0.12),
-        violetPeak.withValues(alpha: 0.16),
-        Colors.transparent,
-      ],
-      stops: const [0.0, 0.42, 1.0],
-    ).createShader(Rect.fromCircle(center: upperCenter, radius: sphereR * 0.75));
+    _fillPaint.shader =
+        RadialGradient(
+          colors: [
+            Colors.white.withValues(alpha: colors.isDark ? 0.18 : 0.12),
+            violetPeak.withValues(alpha: 0.16),
+            Colors.transparent,
+          ],
+          stops: const [0.0, 0.42, 1.0],
+        ).createShader(
+          Rect.fromCircle(center: upperCenter, radius: sphereR * 0.75),
+        );
     canvas.drawCircle(upperCenter, sphereR * 0.75, _fillPaint);
     _fillPaint.shader = null;
 
@@ -581,9 +579,7 @@ class _CrystalSpherePainter extends CustomPainter {
       final driftR = pt.dist + 0.03 * math.sin(t * 1.1 + pt.phase);
       final pos = Offset(
         center.dx + math.cos(driftA) * sphereR * driftR,
-        center.dy +
-            sphereR * 0.15 +
-            math.sin(driftA) * sphereR * driftR * 0.62,
+        center.dy + sphereR * 0.15 + math.sin(driftA) * sphereR * driftR * 0.62,
       );
       final twinkle = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(t * 2.1 + pt.phase));
       _fillPaint
@@ -643,13 +639,13 @@ class _CrystalSpherePainter extends CustomPainter {
         // Dual-peak sculpted envelope matching the reference sphere:
         // pinched subtly near glass rim, dramatic left & right crests, elegant
         // dipped saddle in the center.
-        final rimTaper = math.pow(
-          (1.0 - xNorm * xNorm).clamp(0.0, 1.0),
-          0.38,
-        ).toDouble();
+        final rimTaper = math
+            .pow((1.0 - xNorm * xNorm).clamp(0.0, 1.0), 0.38)
+            .toDouble();
         final dualPeak =
             0.35 +
-            0.82 * math.sin(u * math.pi * 2.0 + 0.15).abs() *
+            0.82 *
+                math.sin(u * math.pi * 2.0 + 0.15).abs() *
                 (0.75 + 0.25 * math.cos(t * speed * 0.6));
 
         final phaseShift = f * 1.45 - 0.72;
@@ -713,10 +709,9 @@ class _CrystalSpherePainter extends CustomPainter {
     for (var i = 0; i <= _samples; i++) {
       final u = i / _samples;
       final xNorm = u * 2.0 - 1.0;
-      final rimTaper = math.pow(
-        (1.0 - xNorm * xNorm).clamp(0.0, 1.0),
-        0.34,
-      ).toDouble();
+      final rimTaper = math
+          .pow((1.0 - xNorm * xNorm).clamp(0.0, 1.0), 0.34)
+          .toDouble();
       final coreWave =
           (math.sin(xNorm * math.pi * 2.15 + t * speed) * 0.42 +
               math.sin(xNorm * math.pi * 1.1 - t * speed * 0.55) * 0.22) *

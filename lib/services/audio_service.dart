@@ -5,15 +5,17 @@ import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:record/record.dart';
 
 import 'live_audio_service.dart';
+import 'platform_audio_route.dart';
+import 'web_audio_helper.dart';
 
 /// Production [LiveAudioService]: `record` microphone capture and a
 /// single continuous SoLoud buffer-stream player.
 ///
 /// - Input : 16-bit PCM, 16 000 Hz, mono (echo cancel, noise suppress,
-///   auto gain, Android `voiceCommunication` + `modeInCommunication`, and
-///   Bluetooth/headset hot-swap via [AudioRouteChangeMode.follow]).
+///   auto gain, Android `voiceCommunication` + `modeInCommunication` +
+///   loudspeaker/Bluetooth routing, iOS `defaultToSpeaker` + Bluetooth).
 /// - Output: 16-bit PCM, 24 000 Hz, mono, fed into one buffer stream
-///   (never one player per fragment) with low pre-buffer latency (120 ms)
+///   (never one player per fragment) with low pre-buffer latency (220 ms)
 ///   and a bounded ring buffer (30 s, avoiding SoLoud's 100 MB default).
 ///
 /// Playback operations (chunk append, flush, stop, dispose) are serialized
@@ -34,6 +36,7 @@ class AudioService implements LiveAudioService {
   AudioRecorder? _recorder;
   StreamSubscription<Uint8List>? _micSub;
   bool _permissionConfirmed = false;
+  bool _speakerphoneOn = true;
 
   AudioSource? _playbackSource;
   SoundHandle? _playbackHandle;
@@ -56,6 +59,38 @@ class AudioService implements LiveAudioService {
   @override
   bool get isRecording => _micSub != null;
 
+  @override
+  bool get speakerphoneOn => _speakerphoneOn;
+
+  // ---------------------------------------------------------------------
+  // Audio session & routing
+  // ---------------------------------------------------------------------
+
+  @override
+  Future<void> prepareForSession() async {
+    if (_disposed) return;
+    WebAudioHelper.preparePlayAndRecord();
+    // Initialize SoLoud inside the user's tap gesture so mobile browsers
+    // unlock Web Audio output at full volume and Android applies voice
+    // communication AAudio attributes before mic capture starts.
+    unawaited(
+      _ensurePlaybackInitialized().catchError((Object e) {
+        debugPrint('Playback pre-warm failed (${e.runtimeType})');
+      }),
+    );
+    await PlatformAudioRoute.configureVoiceRoute(
+      preferSpeaker: _speakerphoneOn,
+    );
+  }
+
+  @override
+  Future<void> setSpeakerphoneOn(bool enabled) async {
+    _speakerphoneOn = enabled;
+    if (isRecording || _playbackHandle != null) {
+      await PlatformAudioRoute.configureVoiceRoute(preferSpeaker: enabled);
+    }
+  }
+
   // ---------------------------------------------------------------------
   // Microphone
   // ---------------------------------------------------------------------
@@ -69,11 +104,15 @@ class AudioService implements LiveAudioService {
   }
 
   @override
-  Future<String?> startMic(void Function(Uint8List chunk) onChunk) async {
+  Future<String?> startMic(
+    void Function(Uint8List chunk) onChunk, {
+    bool useVoiceProcessing = true,
+  }) async {
     if (_disposed) return 'Service audio arrêté.';
     if (_micSub != null) return null; // already running
     final recorder = _recorder ??= AudioRecorder();
     try {
+      WebAudioHelper.preparePlayAndRecord();
       final granted = await recorder.hasPermission(
         request: !_permissionConfirmed,
       );
@@ -81,22 +120,39 @@ class AudioService implements LiveAudioService {
       if (!granted) {
         return 'Permission micro refusée.';
       }
+      await PlatformAudioRoute.configureVoiceRoute(
+        preferSpeaker: _speakerphoneOn,
+      );
       final stream = await recorder.startStream(
-        const RecordConfig(
+        RecordConfig(
           encoder: AudioEncoder.pcm16bits,
           sampleRate: 16000,
           numChannels: 1,
           streamBufferSize: _micStreamBufferBytes,
-          autoGain: true,
-          echoCancel: true,
-          noiseSuppress: true,
+          autoGain: useVoiceProcessing,
+          echoCancel: useVoiceProcessing,
+          noiseSuppress: useVoiceProcessing,
           audioRouteChange: AudioRouteChangeMode.follow,
           androidConfig: AndroidRecordConfig(
             manageBluetooth: true,
             audioSource: AndroidAudioSource.voiceCommunication,
             audioManagerMode: AudioManagerMode.modeInCommunication,
+            speakerphone: _speakerphoneOn,
+          ),
+          iosConfig: IosRecordConfig(
+            categoryOptions: [
+              if (_speakerphoneOn) IosAudioCategoryOption.defaultToSpeaker,
+              IosAudioCategoryOption.allowBluetooth,
+              IosAudioCategoryOption.allowBluetoothA2DP,
+            ],
           ),
         ),
+      );
+      // Re-apply native route after AudioRecord starts so OEM HALs (e.g.
+      // Samsung One UI) do not drop back to the handset earpiece, while still
+      // yielding to Bluetooth/wired headsets when connected.
+      await PlatformAudioRoute.configureVoiceRoute(
+        preferSpeaker: _speakerphoneOn,
       );
       _micSub = stream.listen(
         (chunk) {
@@ -140,6 +196,10 @@ class AudioService implements LiveAudioService {
     if (!_disposed) {
       _micAmplitude.value = 0;
     }
+    if (_playbackHandle == null) {
+      await PlatformAudioRoute.clearVoiceRoute();
+      WebAudioHelper.resetAudioSession();
+    }
   }
 
   // ---------------------------------------------------------------------
@@ -148,8 +208,15 @@ class AudioService implements LiveAudioService {
 
   Future<void> _ensurePlaybackInitialized() {
     if (_soloudInitialized) return Future<void>.value();
+    final isAndroidNative =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     return _soloudInit ??= SoLoud.instance
-        .init()
+        .init(
+          lowLatency: !isAndroidNative,
+          androidAAudioAttributes: isAndroidNative
+              ? AndroidAAudioAttributes.voiceCommunication
+              : AndroidAAudioAttributes.mediaMusic,
+        )
         .then((_) {
           _soloudInitialized = true;
         })
@@ -260,7 +327,13 @@ class AudioService implements LiveAudioService {
     if (!_disposed) {
       _outputAmplitude.value = 0;
     }
-    return _enqueuePlayback(_disposePlaybackSource);
+    return _enqueuePlayback(() async {
+      await _disposePlaybackSource();
+      if (!isRecording) {
+        await PlatformAudioRoute.clearVoiceRoute();
+        WebAudioHelper.resetAudioSession();
+      }
+    });
   }
 
   // ---------------------------------------------------------------------
@@ -274,6 +347,8 @@ class AudioService implements LiveAudioService {
     _playbackEpoch++;
     await stopMic();
     await _enqueuePlayback(_disposePlaybackSource);
+    await PlatformAudioRoute.clearVoiceRoute();
+    WebAudioHelper.resetAudioSession();
     if (_soloudInitialized) {
       try {
         SoLoud.instance.deinit();

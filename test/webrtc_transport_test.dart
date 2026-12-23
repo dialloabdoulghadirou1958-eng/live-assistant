@@ -27,6 +27,7 @@ class _FakeWebRtcEngine implements GeminiWebRtcEngine {
   final List<String> sentEvents = [];
   bool micEnabled = true;
   bool speakerphoneOn = true;
+  bool? lastPreferSpeaker;
   bool closed = false;
 
   @override
@@ -34,8 +35,11 @@ class _FakeWebRtcEngine implements GeminiWebRtcEngine {
     required List<Map<String, dynamic>> iceServers,
     required GeminiWebRtcEngineCallbacks callbacks,
     Duration iceGatheringTimeout = const Duration(seconds: 4),
+    bool preferSpeaker = true,
   }) async {
     this.callbacks = callbacks;
+    lastPreferSpeaker = preferSpeaker;
+    speakerphoneOn = preferSpeaker;
     if (failOffer) {
       callbacks.onMicTrackPhase(MediaTrackPhase.error);
       throw StateError('mic denied');
@@ -89,6 +93,7 @@ class _FakeWebRtcEngine implements GeminiWebRtcEngine {
 Future<HttpServer> _startMockGeminiServer({
   required List<String> seenPaths,
   void Function(String contentType)? onSdpContentType,
+  void Function(String? apiKeyHeader, bool hasQueryAuthToken)? onSdpAuth,
 }) async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((req) async {
@@ -113,8 +118,22 @@ Future<HttpServer> _startMockGeminiServer({
     } else if (req.method == 'POST' &&
         req.uri.path == '/v1beta/interactions/live-001:webrtc') {
       onSdpContentType?.call(req.headers.contentType?.mimeType ?? '');
-      req.response.headers.contentType = ContentType('application', 'sdp');
-      req.response.write('v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\n');
+      onSdpAuth?.call(
+        req.headers.value('x-goog-api-key'),
+        req.uri.queryParameters.containsKey('auth_token'),
+      );
+      final rawBody = await utf8.decoder.bind(req).join();
+      final decoded = jsonDecode(rawBody) as Map<String, dynamic>;
+      if (decoded['offer_sdp'] is! String) {
+        req.response.statusCode = 400;
+      } else {
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(
+          jsonEncode({
+            'answer_sdp': 'v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\ns=-\r\n',
+          }),
+        );
+      }
     } else if (req.method == 'DELETE' &&
         req.uri.path.startsWith('/v1beta/interactions/live-001/auth_tokens/')) {
       req.response.statusCode = 204;
@@ -133,9 +152,15 @@ void main() {
       () async {
         final seen = <String>[];
         String? sdpMime;
+        String? sdpKeyHeader;
+        bool? hasQueryToken;
         final server = await _startMockGeminiServer(
           seenPaths: seen,
           onSdpContentType: (ct) => sdpMime = ct,
+          onSdpAuth: (header, hasQuery) {
+            sdpKeyHeader = header;
+            hasQueryToken = hasQuery;
+          },
         );
         addTearDown(server.close);
 
@@ -165,7 +190,9 @@ void main() {
         );
         expect(err, isNull);
         expect(transport.isConnected, isTrue);
-        expect(sdpMime, 'application/sdp');
+        expect(sdpMime, 'application/json');
+        expect(sdpKeyHeader, 'auth_tokens/ephemeral-test-token');
+        expect(hasQueryToken, isFalse);
         expect(engine.appliedAnswer, contains('v=0'));
         expect(diagnostics.snapshot.icePhase, IcePhase.connected);
         expect(diagnostics.snapshot.dataChannelPhase, DataChannelPhase.open);
@@ -175,15 +202,48 @@ void main() {
           WebRtcConnectionPhase.connected,
         );
 
-        // Simulate DataChannel events & remote audio arrival.
+        // Simulate official Live Interactions DataChannel transcript events &
+        // remote audio arrival.
         engine.callbacks!.onFirstRemoteAudio();
         engine.callbacks!.onDataChannelMessage(
-          jsonEncode({'event_type': 'output.transcript.delta', 'delta': 'Bon'}),
+          jsonEncode({
+            'event_type': 'output.transcript.start',
+            'transcript_id': 'tr-1',
+            'source': 'model',
+          }),
         );
         engine.callbacks!.onDataChannelMessage(
           jsonEncode({
             'event_type': 'output.transcript.delta',
-            'delta': 'jour',
+            'transcript_id': 'tr-1',
+            'source': 'model',
+            'transcription_type': 'interim',
+            'text': 'ignored-interim',
+          }),
+        );
+        engine.callbacks!.onDataChannelMessage(
+          jsonEncode({
+            'event_type': 'output.transcript.delta',
+            'transcript_id': 'tr-1',
+            'source': 'model',
+            'transcription_type': 'final',
+            'text': 'Bon',
+          }),
+        );
+        engine.callbacks!.onDataChannelMessage(
+          jsonEncode({
+            'event_type': 'output.transcript.delta',
+            'transcript_id': 'tr-1',
+            'source': 'model',
+            'transcription_type': 'final',
+            'text': 'jour',
+          }),
+        );
+        engine.callbacks!.onDataChannelMessage(
+          jsonEncode({
+            'event_type': 'output.transcript.stop',
+            'transcript_id': 'tr-1',
+            'source': 'model',
           }),
         );
         expect(diagnostics.snapshot.timeToFirstAudioMs, isNotNull);
@@ -342,10 +402,33 @@ void main() {
       },
     );
 
+    test('refuses WebRTC start when model is WebSocket-only and clears error when compatible model is chosen', () async {
+      final settings = UserSettings(secureStore: InMemorySecureStore());
+      await settings.load();
+      await settings.setApiKey('dev-key');
+      await settings.setTransportMode(LiveTransportMode.webrtc);
+      // Default model is gemini-4-live (WebSocket-only).
+
+      final audio = FakeLiveAudioService();
+      final manager = LiveSessionManager(settings: settings, audio: audio);
+
+      final err = await manager.start();
+      expect(err, contains('WebSocket'));
+      expect(manager.uiState, LiveSessionUiState.error);
+      expect(manager.diagnosticsSnapshot.lastError, isNotNull);
+
+      await settings.setModel('gemini-live-1');
+      expect(manager.uiState, LiveSessionUiState.disconnected);
+      expect(manager.errorMessage, isNull);
+      expect(manager.diagnosticsSnapshot.lastError, isNull);
+      manager.dispose();
+    });
+
     test('refuses WebRTC start when microphone permission is denied', () async {
       final settings = UserSettings(secureStore: InMemorySecureStore());
       await settings.load();
       await settings.setApiKey('dev-key');
+      await settings.setModel('gemini-live-1');
       await settings.setTransportMode(LiveTransportMode.webrtc);
 
       final audio = FakeLiveAudioService()..permissionGranted = false;

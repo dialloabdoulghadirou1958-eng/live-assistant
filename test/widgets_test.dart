@@ -4,12 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gemini_live/gemini_live.dart';
 
 import 'package:jumia/app/theme.dart';
+import 'package:jumia/models/conversation_record.dart';
 import 'package:jumia/models/transcript_entry.dart' show LiveSessionUiState;
 import 'package:jumia/screens/api_key_setup_screen.dart';
 import 'package:jumia/screens/home_screen.dart';
 import 'package:jumia/screens/settings_screen.dart';
+import 'package:jumia/services/conversation_history_store.dart';
 import 'package:jumia/services/live_session_manager.dart';
 import 'package:jumia/services/user_settings.dart';
+import 'package:jumia/widgets/history_sheet.dart';
 import 'package:jumia/widgets/mic_key.dart';
 import 'package:jumia/widgets/status_line.dart';
 import 'package:jumia/widgets/studio_button.dart';
@@ -233,6 +236,89 @@ void main() {
       expect(find.text('Transcription'), findsOneWidget);
       expect(find.text('Aucune conversation en mémoire'), findsOneWidget);
     });
+  });
+
+  group('HistorySheet & New Chat', () {
+    testWidgets('renders empty state and archived conversations cleanly', (
+      tester,
+    ) async {
+      final store = InMemorySecureStore();
+      final settings = UserSettings(secureStore: store);
+      final history = ConversationHistoryStore(secureStore: store);
+      await history.load();
+      final audio = FakeLiveAudioService();
+      final manager = LiveSessionManager(
+        settings: settings,
+        audio: audio,
+        historyStore: history,
+      );
+      addTearDown(() async {
+        manager.dispose();
+        await audio.dispose();
+      });
+
+      await tester.pumpWidget(
+        _wrap(Scaffold(body: HistorySheet(manager: manager))),
+      );
+      expect(find.text('Historique'), findsOneWidget);
+      expect(find.text('Aucune conversation enregistrée'), findsOneWidget);
+
+      await history.saveRecord(
+        ConversationRecord(
+          id: 'c-1',
+          title: 'Idée de recette rapide',
+          createdAt: DateTime(2026, 12, 23, 12, 0),
+          updatedAt: DateTime(2026, 12, 23, 12, 1),
+          model: 'gemini-live-1',
+          transport: 'webrtc',
+          messages: [
+            ConversationMessage(
+              role: 'user',
+              text: 'Donne-moi une idée de recette rapide',
+              timestamp: DateTime(2026, 12, 23, 12, 0),
+            ),
+          ],
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Idée de recette rapide'), findsOneWidget);
+
+      await tester.tap(find.text('Idée de recette rapide'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Donne-moi une idée de recette rapide'), findsOneWidget);
+    });
+
+    testWidgets(
+      'HomeScreen exposes Nouveau chat & Historique without overflow',
+      (tester) async {
+        _usePhoneViewport(tester, const Size(320, 640));
+        final settings = UserSettings(secureStore: InMemorySecureStore());
+        await settings.setApiKey('AIzaFakeKeyForWidgetTest');
+        final audio = FakeLiveAudioService();
+        final manager = LiveSessionManager(settings: settings, audio: audio);
+        addTearDown(() async {
+          manager.dispose();
+          await audio.dispose();
+        });
+
+        await tester.pumpWidget(
+          _wrapMode(
+            HomeScreen(manager: manager, settings: settings),
+            ThemeMode.dark,
+          ),
+        );
+        await tester.pump(const Duration(seconds: 1));
+        expect(tester.takeException(), isNull);
+        expect(find.byTooltip('Nouveau chat'), findsOneWidget);
+        expect(find.byTooltip('Historique'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Nouveau chat'));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.text('Nouveau chat prêt.'), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   });
 
   group('StudioButton', () {

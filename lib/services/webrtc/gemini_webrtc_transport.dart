@@ -22,8 +22,9 @@ import 'gemini_webrtc_engine.dart';
 /// 2. Initialize [GeminiWebRtcEngine] (`RTCPeerConnection`, microphone RTP
 ///    track with AEC/NS/AGC, ordered `"events"` DataChannel, SDP offer).
 /// 3. Exchange SDP offer/answer with
-///    `POST /v1beta/interactions/{id}:webrtc?auth_token=<token>`
-///    (`Content-Type: application/sdp`).
+///    `POST /v1beta/interactions/{id}:webrtc`
+///    (`x-goog-api-key: <auth_token>`, `Content-Type: application/json`,
+///    body `{ "offer_sdp": ... }`, response `{ "answer_sdp": ... }`).
 /// 4. Stream native RTP audio bidirectionally and parse JSON events received
 ///    on the `"events"` DataChannel (transcripts, errors, completion,
 ///    reconnect notices).
@@ -75,6 +76,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
   bool _speakerphoneOn = true;
 
   final List<LiveTranscriptItem> _transcripts = [];
+  final Map<String, _OpenTranscriptStream> _openTranscriptStreams = {};
   String _activeModelText = '';
   String _activeUserText = '';
 
@@ -97,6 +99,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     _activeRequest = request;
     _reconnectAttempt = 0;
     _transcripts.clear();
+    _openTranscriptStreams.clear();
     _activeModelText = '';
     _activeUserText = '';
     _bandwidthMeter.reset();
@@ -188,6 +191,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
         iceServers: bootstrap.iceServers,
         callbacks: callbacks,
         iceGatheringTimeout: iceGatheringTimeout,
+        preferSpeaker: _speakerphoneOn,
       );
       if (!_isCurrent(gen)) {
         await engine.close();
@@ -230,6 +234,14 @@ class GeminiWebRTCTransport extends ChangeNotifier {
       );
       _startStatsPolling(gen);
       await engine.setSpeakerphoneOn(_speakerphoneOn);
+      // Settle re-apply defeats late AudioSwitch / AVAudioSession overrides.
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 350), () async {
+          if (_isCurrent(gen) && _isConnected && identical(_engine, engine)) {
+            await engine.setSpeakerphoneOn(_speakerphoneOn);
+          }
+        }),
+      );
       notifyListeners();
       return null;
     } on GeminiBackendException catch (e) {
@@ -252,8 +264,9 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     }
   }
 
-  /// Calls `POST {webrtcBaseUrl}/{id}:webrtc?auth_token={token}` with raw
-  /// `Content-Type: application/sdp` offer body.
+  /// Calls `POST {webrtcBaseUrl}/{id}:webrtc` with `x-goog-api-key: {token}`
+  /// and JSON body `{ "offer_sdp": sdpOffer }` (per official Live
+  /// Interactions API / `googleapis/js-genai` contract).
   Future<String> _exchangeSdpOffer({
     required GeminiSessionBootstrap bootstrap,
     required String sdpOffer,
@@ -261,18 +274,19 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     final base = bootstrap.webrtcBaseUrl.replaceAll(RegExp(r'/+$'), '');
     final uri = Uri.parse(
       '$base/${Uri.encodeComponent(bootstrap.interaction.id)}:webrtc',
-    ).replace(queryParameters: {'auth_token': bootstrap.token.value});
+    );
 
     final http.Response response;
     try {
       response = await _httpClient
           .post(
             uri,
-            headers: const {
-              'Content-Type': 'application/sdp',
-              'Accept': 'application/sdp, application/json',
+            headers: {
+              'x-goog-api-key': bootstrap.token.value,
+              'Content-Type': 'application/json',
+              'Accept': 'application/json, application/sdp',
             },
-            body: sdpOffer,
+            body: jsonEncode({'offer_sdp': sdpOffer}),
           )
           .timeout(sdpTimeout);
     } on Exception catch (e) {
@@ -284,7 +298,11 @@ class GeminiWebRTCTransport extends ChangeNotifier {
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw GeminiBackendException(
-        'Signalisation WebRTC refusée (HTTP ${response.statusCode}).',
+        _extractSafeSdpError(
+          response.body,
+          fallback:
+              'Signalisation WebRTC refusée (HTTP ${response.statusCode}).',
+        ),
         statusCode: response.statusCode,
         code: 'SDP_HTTP_${response.statusCode}',
       );
@@ -298,14 +316,15 @@ class GeminiWebRTCTransport extends ChangeNotifier {
       );
     }
 
-    // Handle standard raw `application/sdp` or wrapped JSON `{ "sdp": ... }`.
+    // Handle official JSON `{ "answer_sdp": ... }` (or `{ "sdp": ... }`)
+    // and raw `application/sdp` fallbacks.
     if (body.startsWith('{')) {
       try {
         final decoded = jsonDecode(body);
         if (decoded is Map<String, dynamic>) {
-          final sdp = decoded['sdp'];
-          if (sdp is String && sdp.trim().isNotEmpty) {
-            return sdp.trim();
+          final answerSdp = decoded['answer_sdp'] ?? decoded['sdp'];
+          if (answerSdp is String && answerSdp.trim().isNotEmpty) {
+            return answerSdp.trim();
           }
         }
       } on FormatException {
@@ -324,6 +343,24 @@ class GeminiWebRTCTransport extends ChangeNotifier {
       );
     }
     return body;
+  }
+
+  String _extractSafeSdpError(String body, {required String fallback}) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) {
+        final err = decoded['error'];
+        if (err is Map<String, dynamic> && err['message'] is String) {
+          return sanitizeSensitiveMessage(err['message'] as String);
+        }
+        if (decoded['message'] is String) {
+          return sanitizeSensitiveMessage(decoded['message'] as String);
+        }
+      }
+    } catch (_) {
+      // Ignore non-JSON error bodies.
+    }
+    return fallback;
   }
 
   void _handleConnectionPhase(int gen, WebRtcConnectionPhase phase) {
@@ -371,22 +408,65 @@ class GeminiWebRTCTransport extends ChangeNotifier {
 
     final type = (event['event_type'] ?? event['type'])?.toString() ?? '';
     switch (type) {
-      case 'output.transcript':
-      case 'output.transcript.delta':
-        final text = _extractTextField(event);
-        if (text.isNotEmpty) {
-          _activeModelText = type.endsWith('.delta')
-              ? '$_activeModelText$text'
-              : text;
-          _upsertTranscript(role: 'model', text: _activeModelText);
+      case 'output.transcript.start':
+        final streamId = event['transcript_id']?.toString() ?? '';
+        final role = _normalizeRole(event['source']);
+        if (streamId.isNotEmpty) {
+          _openTranscriptStreams[streamId] = _OpenTranscriptStream(role: role);
         }
         break;
-      case 'output.transcript.done':
+      case 'output.transcript':
+      case 'output.transcript.delta':
+        final streamId = event['transcript_id']?.toString() ?? '';
+        final transcriptionType = event['transcription_type']?.toString() ?? '';
         final text = _extractTextField(event);
-        if (text.isNotEmpty) {
-          _upsertTranscript(role: 'model', text: text);
+        if (text.isEmpty) break;
+        if (streamId.isNotEmpty) {
+          if (transcriptionType == 'interim') break;
+          final stream = _openTranscriptStreams.putIfAbsent(
+            streamId,
+            () => _OpenTranscriptStream(role: _normalizeRole(event['source'])),
+          );
+          stream.buffer = type == 'output.transcript'
+              ? text
+              : '${stream.buffer}$text';
+          _upsertTranscript(role: stream.role, text: stream.buffer);
+        } else {
+          final role = _normalizeRole(event['source']);
+          if (role == 'user') {
+            _activeUserText = type.endsWith('.delta')
+                ? '$_activeUserText$text'
+                : text;
+            _upsertTranscript(role: 'user', text: _activeUserText);
+          } else {
+            _activeModelText = type.endsWith('.delta')
+                ? '$_activeModelText$text'
+                : text;
+            _upsertTranscript(role: 'model', text: _activeModelText);
+          }
         }
-        _activeModelText = '';
+        break;
+      case 'output.transcript.stop':
+      case 'output.transcript.done':
+        final streamId = event['transcript_id']?.toString() ?? '';
+        final text = _extractTextField(event);
+        if (streamId.isNotEmpty) {
+          final stream = _openTranscriptStreams.remove(streamId);
+          final role = stream?.role ?? _normalizeRole(event['source']);
+          if (text.isNotEmpty) {
+            _upsertTranscript(role: role, text: text);
+          }
+        } else {
+          final role = _normalizeRole(event['source']);
+          if (text.isNotEmpty) {
+            _upsertTranscript(role: role, text: text);
+          }
+          if (role == 'user') {
+            _activeUserText = '';
+          } else {
+            _activeModelText = '';
+          }
+        }
         break;
       case 'input.transcript':
       case 'input.transcript.delta':
@@ -398,6 +478,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
           _upsertTranscript(role: 'user', text: _activeUserText);
         }
         break;
+      case 'input.transcript.stop':
       case 'input.transcript.done':
         final text = _extractTextField(event);
         if (text.isNotEmpty) {
@@ -413,6 +494,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
         unawaited(disconnect(revokeCurrentToken: false));
         break;
       case 'error':
+      case 'session.error':
         final err = event['error'];
         final message = err is Map<String, dynamic>
             ? (err['message']?.toString() ?? 'Erreur de session WebRTC.')
@@ -424,6 +506,12 @@ class GeminiWebRTCTransport extends ChangeNotifier {
       default:
         break;
     }
+  }
+
+  String _normalizeRole(Object? source) {
+    final value = source?.toString().trim().toLowerCase();
+    if (value == 'user') return 'user';
+    return 'model';
   }
 
   String _extractTextField(Map<String, dynamic> event) {
@@ -595,6 +683,21 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Clears in-memory transcripts and active streaming buffers for a new chat.
+  void clearTranscripts() {
+    if (_transcripts.isEmpty &&
+        _openTranscriptStreams.isEmpty &&
+        _activeModelText.isEmpty &&
+        _activeUserText.isEmpty) {
+      return;
+    }
+    _transcripts.clear();
+    _openTranscriptStreams.clear();
+    _activeModelText = '';
+    _activeUserText = '';
+    notifyListeners();
+  }
+
   /// Closes the peer connection, tracks, DataChannel, and optionally revokes
   /// the ephemeral token via the backend adapter.
   Future<void> disconnect({bool revokeCurrentToken = true}) async {
@@ -644,6 +747,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _stopStatsPolling();
+    _openTranscriptStreams.clear();
     final engine = _engine;
     _engine = null;
     if (engine != null) {
@@ -654,4 +758,11 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     }
     super.dispose();
   }
+}
+
+class _OpenTranscriptStream {
+  _OpenTranscriptStream({required this.role});
+
+  final String role;
+  String buffer = '';
 }

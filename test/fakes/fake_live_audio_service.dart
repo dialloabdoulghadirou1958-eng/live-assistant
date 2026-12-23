@@ -11,7 +11,11 @@ class FakeLiveAudioService implements LiveAudioService {
   int stopMicCalls = 0;
   int stopPlaybackCalls = 0;
   int playCalls = 0;
+  int prepareCalls = 0;
+  int setSpeakerphoneCalls = 0;
   bool micStarted = false;
+  bool _speakerphoneOn = true;
+  bool? lastUseVoiceProcessing;
   void Function(Uint8List chunk)? micCallback;
   final List<Uint8List> playedChunks = [];
 
@@ -28,12 +32,30 @@ class FakeLiveAudioService implements LiveAudioService {
   bool get isRecording => micStarted;
 
   @override
+  bool get speakerphoneOn => _speakerphoneOn;
+
+  @override
+  Future<void> prepareForSession() async {
+    prepareCalls++;
+  }
+
+  @override
+  Future<void> setSpeakerphoneOn(bool enabled) async {
+    _speakerphoneOn = enabled;
+    setSpeakerphoneCalls++;
+  }
+
+  @override
   Future<bool> ensureMicPermission() async => permissionGranted;
 
   @override
-  Future<String?> startMic(void Function(Uint8List chunk) onChunk) async {
+  Future<String?> startMic(
+    void Function(Uint8List chunk) onChunk, {
+    bool useVoiceProcessing = true,
+  }) async {
     if (!permissionGranted) return 'Permission micro refusée.';
     micStarted = true;
+    lastUseVoiceProcessing = useVoiceProcessing;
     micCallback = onChunk;
     return null;
   }

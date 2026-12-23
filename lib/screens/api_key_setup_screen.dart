@@ -9,6 +9,7 @@ import '../services/user_settings.dart';
 import '../widgets/brand_mark.dart';
 import '../widgets/studio_button.dart';
 import '../widgets/voice_orb.dart';
+import 'settings_screen.dart';
 
 /// First-run API key configuration screen for "Diapason".
 ///
@@ -64,6 +65,15 @@ class _ApiKeySetupScreenState extends State<ApiKeySetupScreen> {
     }
   }
 
+  void _openSettings() {
+    FocusScope.of(context).unfocus();
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SettingsScreen(settings: widget.settings),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
@@ -81,9 +91,7 @@ class _ApiKeySetupScreenState extends State<ApiKeySetupScreen> {
                 final narrow = constraints.maxWidth < 360;
                 final compact = constraints.maxHeight < 700;
                 final veryCompact = constraints.maxHeight < 580;
-                final hPad = wide
-                    ? 48.0
-                    : (narrow ? AppSpace.lg : AppSpace.xl);
+                final hPad = wide ? 48.0 : (narrow ? AppSpace.lg : AppSpace.xl);
                 final vPad = wide
                     ? 40.0
                     : (compact ? AppSpace.sm : AppSpace.lg);
@@ -131,7 +139,9 @@ class _ApiKeySetupScreenState extends State<ApiKeySetupScreen> {
                           children: [
                             AppMotion.staggered(
                               index: 0,
-                              child: const _BrandHeader(),
+                              child: _BrandHeader(
+                                onOpenSettings: _openSettings,
+                              ),
                             ),
                             SizedBox(height: topGap),
                             if (wide)
@@ -184,7 +194,9 @@ class _ApiKeySetupScreenState extends State<ApiKeySetupScreen> {
 }
 
 class _BrandHeader extends StatelessWidget {
-  const _BrandHeader();
+  const _BrandHeader({required this.onOpenSettings});
+
+  final VoidCallback onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -205,9 +217,33 @@ class _BrandHeader extends StatelessWidget {
             ),
           ),
         ),
-        Text(
-          'Configuration',
-          style: AppText.caption.copyWith(color: colors.inkMuted),
+        Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadius.full),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onOpenSettings,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpace.sm,
+                vertical: AppSpace.xs,
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.tune_rounded, size: 15, color: colors.inkSoft),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Paramètres',
+                    style: AppText.caption.copyWith(
+                      color: colors.inkSoft,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ],
     );

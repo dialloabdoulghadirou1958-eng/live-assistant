@@ -3,26 +3,29 @@ import 'package:jumia/services/bandwidth_meter.dart';
 
 void main() {
   group('BandwidthMeter', () {
-    test('estimates WebSocket wire bytes with Base64 and transport overhead', () {
-      // 40 ms of 16 kHz / 16-bit / mono PCM = 1280 bytes.
-      final outBytes = BandwidthMeter.estimateWebSocketWireBytes(
-        1280,
-        isOutgoing: true,
-      );
-      expect(outBytes, 1905);
+    test(
+      'estimates WebSocket wire bytes with Base64 and transport overhead',
+      () {
+        // 40 ms of 16 kHz / 16-bit / mono PCM = 1280 bytes.
+        final outBytes = BandwidthMeter.estimateWebSocketWireBytes(
+          1280,
+          isOutgoing: true,
+        );
+        expect(outBytes, 1905);
 
-      // 40 ms of 24 kHz / 16-bit / mono PCM = 1920 bytes.
-      final inBytes = BandwidthMeter.estimateWebSocketWireBytes(
-        1920,
-        isOutgoing: false,
-      );
-      expect(inBytes, 2775);
+        // 40 ms of 24 kHz / 16-bit / mono PCM = 1920 bytes.
+        final inBytes = BandwidthMeter.estimateWebSocketWireBytes(
+          1920,
+          isOutgoing: false,
+        );
+        expect(inBytes, 2775);
 
-      expect(
-        BandwidthMeter.estimateWebSocketWireBytes(0, isOutgoing: true),
-        0,
-      );
-    });
+        expect(
+          BandwidthMeter.estimateWebSocketWireBytes(0, isOutgoing: true),
+          0,
+        );
+      },
+    );
 
     test('computes incremental rates and decays to zero during silence', () {
       final meter = BandwidthMeter(isEstimated: true);
