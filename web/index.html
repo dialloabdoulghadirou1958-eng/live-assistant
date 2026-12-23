@@ -14,13 +14,14 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Live Assistant">
-  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=20261223d">
 
   <!-- Favicon -->
-  <link rel="icon" type="image/png" href="favicon.png"/>
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png?v=20261223d">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/Icon-192.png?v=20261223d">
 
   <title>Live Assistant</title>
-  <link rel="manifest" href="manifest.json">
+  <link rel="manifest" href="manifest.json?v=20261223d">
 
   <style>
     html, body {
@@ -70,35 +71,11 @@
       pointer-events: none;
     }
 
-    #flutter-loader .loader-mark {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      height: 36px;
-    }
-
-    #flutter-loader .loader-bar {
-      width: 3.5px;
-      border-radius: 4px;
-      background: #F3F2EE;
-      animation: loader-breathe 1.2s ease-in-out infinite;
-    }
-
-    #flutter-loader .loader-bar.side {
-      height: 16px;
-      opacity: 0.72;
-    }
-
-    #flutter-loader .loader-bar.center {
-      height: 30px;
-      background: #2DD4BF;
-      animation-delay: 0.16s;
-    }
-
-    #flutter-loader .loader-bar.right {
-      height: 20px;
-      animation-delay: 0.32s;
+    #flutter-loader .loader-orb {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      animation: loader-orb-breathe 2.2s ease-in-out infinite;
     }
 
     #flutter-loader .loader-title {
@@ -115,13 +92,13 @@
       padding: 0 16px;
     }
 
-    @keyframes loader-breathe {
-      0%, 100% { transform: scaleY(0.75); opacity: 0.65; }
-      50% { transform: scaleY(1.05); opacity: 1; }
+    @keyframes loader-orb-breathe {
+      0%, 100% { transform: scale(0.96); opacity: 0.88; }
+      50% { transform: scale(1.04); opacity: 1; }
     }
 
     @media (prefers-reduced-motion: reduce) {
-      #flutter-loader .loader-bar {
+      #flutter-loader .loader-orb {
         animation: none;
       }
     }
@@ -129,11 +106,7 @@
 </head>
 <body>
   <div id="flutter-loader" role="status" aria-live="polite" aria-label="Chargement de Live Assistant">
-    <div class="loader-mark" aria-hidden="true">
-      <div class="loader-bar side"></div>
-      <div class="loader-bar center"></div>
-      <div class="loader-bar side right"></div>
-    </div>
+    <img class="loader-orb" src="icons/Icon-192.png?v=20261223d" alt="" aria-hidden="true" width="48" height="48">
     <div class="loader-title">Live Assistant</div>
     <div class="loader-sub" id="loading-status">Initialisation…</div>
   </div>
