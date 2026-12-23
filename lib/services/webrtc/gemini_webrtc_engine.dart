@@ -22,6 +22,21 @@ class GeminiWebRtcEngineCallbacks {
   final void Function() onFirstRemoteAudio;
 }
 
+/// Cumulative RTP audio statistics returned by native WebRTC `getStats()`.
+class WebRtcMediaStats {
+  const WebRtcMediaStats({
+    required this.bytesSent,
+    required this.bytesReceived,
+    this.packetsLost,
+    this.jitterMs,
+  });
+
+  final int bytesSent;
+  final int bytesReceived;
+  final int? packetsLost;
+  final double? jitterMs;
+}
+
 /// Abstract WebRTC engine contract wrapping native `flutter_webrtc` APIs so
 /// transport lifecycle, SDP signaling, DataChannel event parsing, and failure
 /// recovery can be unit-tested cleanly without hardware media devices.
@@ -47,6 +62,9 @@ abstract interface class GeminiWebRtcEngine {
 
   /// Switches audio output between speakerphone and earpiece (Android/iOS).
   Future<void> setSpeakerphoneOn(bool enabled);
+
+  /// Reads cumulative RTP audio byte counts and quality metrics when active.
+  Future<WebRtcMediaStats?> getMediaStats();
 
   /// Releases local tracks, remote tracks, DataChannel, and PeerConnection.
   Future<void> close();

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:gemini_live/gemini_live.dart';
 
 import '../models/transcript_entry.dart';
+import 'bandwidth_meter.dart';
 import 'live_audio_service.dart';
 import 'live_connect_config.dart';
 import 'reconnect_policy.dart';
@@ -55,6 +56,11 @@ class LiveSessionManager extends ChangeNotifier {
     _diagnostics.setBackendKind(_backend.backendKindLabel);
     _webrtc.addListener(_onWebRtcChanged);
     settings_.addListener(_onSettingsChanged);
+    final initialKey = _normalizedKey(settings_.apiKey);
+    if (initialKey != null &&
+        settings_.transportMode == LiveTransportMode.websocket) {
+      _rebuildClient(initialKey);
+    }
   }
 
   static GeminiBackendClient _buildDefaultBackend(
@@ -113,6 +119,9 @@ class LiveSessionManager extends ChangeNotifier {
   int? _lastSignature;
 
   StreamSubscription<Uint8List>? _incomingAudioSub;
+  final BandwidthMeter _wsBandwidth = BandwidthMeter(isEstimated: true);
+  Timer? _wsStatsTimer;
+  final ValueNotifier<int> _interruptionPulse = ValueNotifier<int>(0);
 
   // ---------------------------------------------------------------------
   // Public state
@@ -122,9 +131,15 @@ class LiveSessionManager extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   bool get isConnected =>
       _uiState == LiveSessionUiState.listening ||
-      _uiState == LiveSessionUiState.modelSpeaking;
+      _uiState == LiveSessionUiState.thinking ||
+      _uiState == LiveSessionUiState.modelSpeaking ||
+      _uiState == LiveSessionUiState.reconnecting;
   bool get isConnecting => _uiState == LiveSessionUiState.connecting;
   bool get isModelSpeaking => _controller?.isModelSpeaking ?? false;
+
+  /// Incremented on every real barge-in interruption rising edge so the
+  /// acoustic visualizer can render a fast, natural damped transition ripple.
+  ValueListenable<int> get interruptionPulse => _interruptionPulse;
 
   /// Whether the controller or WebRTC transport is currently reconnecting.
   bool get isReconnecting => settings_.transportMode == LiveTransportMode.webrtc
@@ -211,6 +226,8 @@ class LiveSessionManager extends ChangeNotifier {
     _isStarting = true;
     _isStopping = false;
     _wasReconnecting = false;
+    _wsBandwidth.reset();
+    _diagnostics.resetSessionMetrics();
     _diagnostics.setTransportMode(LiveTransportMode.websocket);
 
     try {
@@ -322,6 +339,12 @@ class LiveSessionManager extends ChangeNotifier {
             !identical(_controller, controller)) {
           return;
         }
+        _wsBandwidth.recordSent(
+          BandwidthMeter.estimateWebSocketWireBytes(
+            chunk.length,
+            isOutgoing: true,
+          ),
+        );
         controller.sendRealtimeAudio(chunk);
       });
 
@@ -356,6 +379,12 @@ class LiveSessionManager extends ChangeNotifier {
               !identical(_controller, controller)) {
             return;
           }
+          _wsBandwidth.recordReceived(
+            BandwidthMeter.estimateWebSocketWireBytes(
+              pcm.length,
+              isOutgoing: false,
+            ),
+          );
           if (controller.isInterrupted) return;
           audio_.playPcmChunk(pcm);
         },
@@ -364,6 +393,7 @@ class LiveSessionManager extends ChangeNotifier {
         cancelOnError: false,
       );
 
+      _startWsStatsPolling();
       _setUiState(LiveSessionUiState.listening);
       return null;
     } finally {
@@ -433,7 +463,26 @@ class LiveSessionManager extends ChangeNotifier {
   Future<void> setSpeakerphoneOn(bool enabled) =>
       _webrtc.setSpeakerphoneOn(enabled);
 
+  void _startWsStatsPolling() {
+    _wsStatsTimer?.cancel();
+    _wsBandwidth.sample();
+    _wsStatsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_isStopping ||
+          settings_.transportMode != LiveTransportMode.websocket ||
+          !isConnected) {
+        return;
+      }
+      _diagnostics.setBandwidth(_wsBandwidth.sample());
+    });
+  }
+
+  void _stopWsStatsPolling() {
+    _wsStatsTimer?.cancel();
+    _wsStatsTimer = null;
+  }
+
   Future<void> _stopAudioQuietly() async {
+    _stopWsStatsPolling();
     await _incomingAudioSub?.cancel();
     _incomingAudioSub = null;
     await audio_.stopMic();
@@ -447,6 +496,7 @@ class LiveSessionManager extends ChangeNotifier {
     _isStarting = false;
     _isStopping = true;
     _wasReconnecting = false;
+    _stopWsStatsPolling();
     await _incomingAudioSub?.cancel();
     _incomingAudioSub = null;
     await audio_.stopMic();
@@ -539,6 +589,7 @@ class LiveSessionManager extends ChangeNotifier {
     final interruptedNow = controller.isInterrupted;
     if (interruptedNow && !_wasInterrupted) {
       audio_.flushPlayback();
+      _interruptionPulse.value++;
     }
     _wasInterrupted = interruptedNow;
 
@@ -559,15 +610,23 @@ class LiveSessionManager extends ChangeNotifier {
     }
     _wasReconnecting = reconnectingNow;
 
-    // Model speaking drives the UI state while connected. Assign the
-    // field directly here: the signature guard below performs the
-    // single notifyListeners() for this event.
-    if (controller.isModelSpeaking &&
-        _uiState == LiveSessionUiState.listening) {
-      _uiState = LiveSessionUiState.modelSpeaking;
-    } else if (!controller.isModelSpeaking &&
-        _uiState == LiveSessionUiState.modelSpeaking) {
-      _uiState = LiveSessionUiState.listening;
+    // Map real controller signals (reconnecting -> speaking -> thinking -> listening)
+    // onto the UI state machine. The signature guard below performs the single
+    // notifyListeners() for this event.
+    if (_uiState != LiveSessionUiState.disconnected &&
+        _uiState != LiveSessionUiState.error) {
+      if (reconnectingNow) {
+        _uiState = LiveSessionUiState.reconnecting;
+      } else if (controller.isModelSpeaking) {
+        _uiState = LiveSessionUiState.modelSpeaking;
+      } else if (controller.isThinking) {
+        _uiState = LiveSessionUiState.thinking;
+      } else if (controller.isConnected &&
+          (_uiState == LiveSessionUiState.modelSpeaking ||
+              _uiState == LiveSessionUiState.thinking ||
+              _uiState == LiveSessionUiState.reconnecting)) {
+        _uiState = LiveSessionUiState.listening;
+      }
     }
 
     // The controller notifies on every mic chunk (~20-50/s). Only
@@ -635,12 +694,20 @@ class LiveSessionManager extends ChangeNotifier {
     if (settings_.transportMode != LiveTransportMode.webrtc || _isStopping) {
       return;
     }
-    if (_webrtc.isConnected && _uiState == LiveSessionUiState.connecting) {
+    if (_webrtc.isReconnecting &&
+        _uiState != LiveSessionUiState.disconnected &&
+        _uiState != LiveSessionUiState.error) {
+      _setUiState(LiveSessionUiState.reconnecting);
+    } else if (_webrtc.isConnected &&
+        (_uiState == LiveSessionUiState.connecting ||
+            _uiState == LiveSessionUiState.reconnecting)) {
       _setUiState(LiveSessionUiState.listening);
     } else if (!_webrtc.isConnected &&
         !_webrtc.isReconnecting &&
         (_uiState == LiveSessionUiState.listening ||
-            _uiState == LiveSessionUiState.modelSpeaking)) {
+            _uiState == LiveSessionUiState.thinking ||
+            _uiState == LiveSessionUiState.modelSpeaking ||
+            _uiState == LiveSessionUiState.reconnecting)) {
       _setUiState(LiveSessionUiState.disconnected);
     } else {
       notifyListeners();
@@ -732,6 +799,7 @@ class LiveSessionManager extends ChangeNotifier {
     _sessionGeneration++;
     _isStarting = false;
     _isStopping = true;
+    _stopWsStatsPolling();
     settings_.removeListener(_onSettingsChanged);
     _webrtc.removeListener(_onWebRtcChanged);
     if (_ownsWebRtc) {
@@ -742,6 +810,7 @@ class LiveSessionManager extends ChangeNotifier {
     }
     _teardownClient();
     _diagnostics.dispose();
+    _interruptionPulse.dispose();
     super.dispose();
   }
 }

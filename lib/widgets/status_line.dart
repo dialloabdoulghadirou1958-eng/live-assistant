@@ -5,8 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../app/theme.dart';
 import '../models/transcript_entry.dart' show LiveSessionUiState;
 
-/// Unboxed typographic session status indicator with a subtle 3-bar acoustic
-/// glyph that animates strictly while a session is active.
+/// Unboxed typographic session status indicator with a subtle 3-bar harmonic
+/// glyph that animates strictly while a session is active or recovering.
 class StatusLine extends StatefulWidget {
   const StatusLine({super.key, required this.state});
 
@@ -23,11 +23,13 @@ class _StatusLineState extends State<StatusLine>
     duration: const Duration(milliseconds: 1200),
   );
   bool _reduced = false;
+  bool _tickerEnabled = true;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _reduced = MediaQuery.disableAnimationsOf(context);
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
     _sync();
   }
 
@@ -40,12 +42,14 @@ class _StatusLineState extends State<StatusLine>
   bool _isActive(LiveSessionUiState state) => switch (state) {
     LiveSessionUiState.connecting ||
     LiveSessionUiState.listening ||
-    LiveSessionUiState.modelSpeaking => true,
+    LiveSessionUiState.thinking ||
+    LiveSessionUiState.modelSpeaking ||
+    LiveSessionUiState.reconnecting => true,
     LiveSessionUiState.disconnected || LiveSessionUiState.error => false,
   };
 
   void _sync() {
-    if (_isActive(widget.state) && !_reduced) {
+    if (_isActive(widget.state) && !_reduced && _tickerEnabled) {
       if (!_pulse.isAnimating) _pulse.repeat();
     } else {
       _pulse
@@ -79,8 +83,18 @@ class _StatusLineState extends State<StatusLine>
         colors.accent,
         colors.accent,
       ),
+      LiveSessionUiState.thinking => (
+        'Analyse en cours…',
+        colors.accent,
+        colors.ink,
+      ),
       LiveSessionUiState.modelSpeaking => (
         'Gemini répond',
+        colors.speaking,
+        colors.speaking,
+      ),
+      LiveSessionUiState.reconnecting => (
+        'Reconnexion…',
         colors.speaking,
         colors.speaking,
       ),
@@ -90,7 +104,7 @@ class _StatusLineState extends State<StatusLine>
         colors.error,
       ),
     };
-    final active = _isActive(widget.state) && !_reduced;
+    final active = _isActive(widget.state) && !_reduced && _tickerEnabled;
 
     return Semantics(
       liveRegion: true,

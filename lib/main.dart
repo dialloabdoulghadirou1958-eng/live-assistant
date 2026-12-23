@@ -1,5 +1,9 @@
 import 'package:flutter/services.dart'
-    show DeviceOrientation, SystemChrome, SystemUiMode;
+    show
+        DeviceOrientation,
+        SystemChrome,
+        SystemUiMode,
+        SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import 'app/theme.dart';
@@ -65,13 +69,31 @@ class _LiveAssistantAppState extends State<LiveAssistantApp> {
           // max) pour que les grandes polices d'accessibilité n'éjectent
           // jamais l'orbe ni le dock hors de l'écran.
           builder: (context, child) {
+            final brightness = Theme.of(context).brightness;
+            final isDark = brightness == Brightness.dark;
+            final overlay = isDark
+                ? SystemUiOverlayStyle.light.copyWith(
+                    statusBarColor: Colors.transparent,
+                    systemNavigationBarColor: const Color(0xFF090A0C),
+                    systemNavigationBarIconBrightness: Brightness.light,
+                    statusBarIconBrightness: Brightness.light,
+                  )
+                : SystemUiOverlayStyle.dark.copyWith(
+                    statusBarColor: Colors.transparent,
+                    systemNavigationBarColor: const Color(0xFFF6F5F1),
+                    systemNavigationBarIconBrightness: Brightness.dark,
+                    statusBarIconBrightness: Brightness.dark,
+                  );
             final clamped = TextScaler.linear(
               MediaQuery.textScalerOf(context).scale(100).clamp(85.0, 145.0) /
                   100.0,
             );
-            return MediaQuery(
-              data: MediaQuery.of(context).copyWith(textScaler: clamped),
-              child: child!,
+            return AnnotatedRegion<SystemUiOverlayStyle>(
+              value: overlay,
+              child: MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: clamped),
+                child: child!,
+              ),
             );
           },
           home: !widget.settings.hasApiKey

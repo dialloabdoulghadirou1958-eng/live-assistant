@@ -24,7 +24,10 @@ class TranscriptSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    final maxHeight = MediaQuery.sizeOf(context).height * 0.78;
+    final size = MediaQuery.sizeOf(context);
+    final isNarrow = size.width < 420;
+    final hPad = isNarrow ? AppSpace.lg : AppSpace.xxl;
+    final maxHeight = size.height * 0.84;
 
     return SafeArea(
       top: false,
@@ -40,10 +43,10 @@ class TranscriptSheet extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpace.xxl,
+                  padding: EdgeInsets.fromLTRB(
+                    hPad,
                     0,
-                    AppSpace.md,
+                    AppSpace.sm,
                     AppSpace.md,
                   ),
                   child: Row(
@@ -56,7 +59,7 @@ class TranscriptSheet extends StatelessWidget {
                               'Transcription',
                               style: AppText.headline.copyWith(
                                 color: colors.ink,
-                                fontSize: 28,
+                                fontSize: isNarrow ? 25 : 28,
                               ),
                             ),
                             if (items.isNotEmpty)
@@ -81,8 +84,8 @@ class TranscriptSheet extends StatelessWidget {
                 const HairlineDivider(),
                 if (items.isEmpty)
                   Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpace.xxl,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: hPad,
                       vertical: AppSpace.hero,
                     ),
                     child: Column(
@@ -114,8 +117,8 @@ class TranscriptSheet extends StatelessWidget {
                 else
                   Flexible(
                     child: ListView.builder(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpace.xxl,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: hPad,
                         vertical: AppSpace.sm,
                       ),
                       itemCount: items.length,

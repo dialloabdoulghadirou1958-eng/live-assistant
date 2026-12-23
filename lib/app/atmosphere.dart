@@ -20,10 +20,10 @@ class StudioBackdrop extends StatelessWidget {
       decoration: BoxDecoration(
         color: colors.background,
         gradient: RadialGradient(
-          center: const Alignment(0, -0.35),
-          radius: 1.15,
+          center: const Alignment(0, -0.45),
+          radius: 1.2,
           colors: [
-            colors.isDark ? const Color(0xFF141618) : const Color(0xFFFBFAF8),
+            colors.isDark ? const Color(0xFF13171D) : const Color(0xFFFCFBFA),
             colors.background,
           ],
           stops: const [0.0, 1.0],

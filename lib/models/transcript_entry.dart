@@ -32,6 +32,8 @@ enum LiveSessionUiState {
   disconnected,
   connecting,
   listening,
+  thinking,
   modelSpeaking,
+  reconnecting,
   error,
 }

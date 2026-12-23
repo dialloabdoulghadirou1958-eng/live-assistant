@@ -69,73 +69,113 @@ class _ApiKeySetupScreenState extends State<ApiKeySetupScreen> {
     final colors = AppColors.of(context);
     return Scaffold(
       backgroundColor: colors.background,
-      body: StudioBackdrop(
-        child: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final wide = constraints.maxWidth >= 900;
-              final compact = constraints.maxHeight < 700;
-              final form = _KeyForm(
-                controller: _controller,
-                obscure: _obscure,
-                onToggleObscure: () => setState(() => _obscure = !_obscure),
-                onSubmit: _save,
-                testing: _testing,
-                error: _error,
-              );
+      resizeToAvoidBottomInset: true,
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: StudioBackdrop(
+          child: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 900;
+                final narrow = constraints.maxWidth < 360;
+                final compact = constraints.maxHeight < 700;
+                final veryCompact = constraints.maxHeight < 580;
+                final hPad = wide
+                    ? 48.0
+                    : (narrow ? AppSpace.lg : AppSpace.xl);
+                final vPad = wide
+                    ? 40.0
+                    : (compact ? AppSpace.sm : AppSpace.lg);
+                final form = _KeyForm(
+                  controller: _controller,
+                  obscure: _obscure,
+                  compact: narrow || veryCompact,
+                  onToggleObscure: () => setState(() => _obscure = !_obscure),
+                  onSubmit: _save,
+                  testing: _testing,
+                  error: _error,
+                );
 
-              return SingleChildScrollView(
-                padding: EdgeInsets.symmetric(
-                  horizontal: wide ? 48 : AppSpace.xl,
-                  vertical: wide ? 40 : (compact ? AppSpace.sm : AppSpace.lg),
-                ),
-                child: Center(
+                // On mobile, compute vertical spacing so the form sits naturally
+                // in the thumb zone while remaining scrollable with the keyboard.
+                final topGap = wide
+                    ? 56.0
+                    : (veryCompact ? AppSpace.xs : (compact ? 18.0 : 32.0));
+                final middleGap = veryCompact
+                    ? AppSpace.sm
+                    : (compact ? AppSpace.lg : AppSpace.section);
+
+                return SingleChildScrollView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: hPad,
+                    vertical: vPad,
+                  ),
                   child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: wide ? 980 : 440),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        AppMotion.staggered(
-                          index: 0,
-                          child: const _BrandHeader(),
-                        ),
-                        SizedBox(height: wide ? 48 : (compact ? 12 : 24)),
-                        if (wide)
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Expanded(
-                                child: AppMotion.staggered(
-                                  index: 1,
-                                  child: const _HeroContent(wide: true),
+                    constraints: BoxConstraints(
+                      minHeight: (constraints.maxHeight - vPad * 2).clamp(
+                        0.0,
+                        double.infinity,
+                      ),
+                    ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: wide ? 980 : 440),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisAlignment: wide
+                              ? MainAxisAlignment.center
+                              : MainAxisAlignment.start,
+                          children: [
+                            AppMotion.staggered(
+                              index: 0,
+                              child: const _BrandHeader(),
+                            ),
+                            SizedBox(height: topGap),
+                            if (wide)
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: [
+                                  Expanded(
+                                    child: AppMotion.staggered(
+                                      index: 1,
+                                      child: const _HeroContent(wide: true),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 56),
+                                  SizedBox(
+                                    width: 400,
+                                    child: AppMotion.staggered(
+                                      index: 2,
+                                      child: form,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            else ...[
+                              AppMotion.staggered(
+                                index: 1,
+                                child: _HeroContent(
+                                  wide: false,
+                                  compact: compact,
+                                  narrow: narrow,
+                                  veryCompact: veryCompact,
                                 ),
                               ),
-                              const SizedBox(width: 56),
-                              SizedBox(
-                                width: 400,
-                                child: AppMotion.staggered(
-                                  index: 2,
-                                  child: form,
-                                ),
-                              ),
+                              SizedBox(height: middleGap),
+                              AppMotion.staggered(index: 2, child: form),
+                              if (!compact) const SizedBox(height: AppSpace.lg),
                             ],
-                          )
-                        else ...[
-                          AppMotion.staggered(
-                            index: 1,
-                            child: _HeroContent(wide: false, compact: compact),
-                          ),
-                          SizedBox(
-                            height: compact ? AppSpace.lg : AppSpace.xxl,
-                          ),
-                          AppMotion.staggered(index: 2, child: form),
-                        ],
-                      ],
+                          ],
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -175,17 +215,29 @@ class _BrandHeader extends StatelessWidget {
 }
 
 class _HeroContent extends StatelessWidget {
-  const _HeroContent({required this.wide, this.compact = false});
+  const _HeroContent({
+    required this.wide,
+    this.compact = false,
+    this.narrow = false,
+    this.veryCompact = false,
+  });
 
   final bool wide;
   final bool compact;
+  final bool narrow;
+  final bool veryCompact;
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final align = wide ? CrossAxisAlignment.start : CrossAxisAlignment.center;
     final textAlign = wide ? TextAlign.left : TextAlign.center;
-    final titleSize = wide ? 56.0 : (compact ? 38.0 : 46.0);
+    final titleSize = wide
+        ? 56.0
+        : (veryCompact ? 34.0 : (compact || narrow ? 38.0 : 46.0));
+    final orbSize = wide
+        ? 156.0
+        : (veryCompact ? 80.0 : (compact || narrow ? 114.0 : 136.0));
 
     return Column(
       crossAxisAlignment: align,
@@ -193,9 +245,14 @@ class _HeroContent extends StatelessWidget {
       children: [
         VoiceOrb(
           state: LiveSessionUiState.disconnected,
-          size: wide ? 156 : (compact ? 112 : 140),
+          size: orbSize,
+          enableIdleMotion: true,
         ),
-        SizedBox(height: compact ? AppSpace.md : AppSpace.xl),
+        SizedBox(
+          height: veryCompact
+              ? AppSpace.xs
+              : (compact ? AppSpace.md : AppSpace.xl),
+        ),
         Text(
           geminiLiveModel,
           style: AppText.mono.copyWith(color: colors.accent, fontSize: 12.5),
@@ -222,7 +279,7 @@ class _HeroContent extends StatelessWidget {
           ),
           textAlign: textAlign,
         ),
-        SizedBox(height: compact ? AppSpace.sm : AppSpace.md),
+        SizedBox(height: compact ? AppSpace.xs : AppSpace.md),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
           child: Text(
@@ -236,6 +293,18 @@ class _HeroContent extends StatelessWidget {
             ),
           ),
         ),
+        if (wide) ...[
+          const SizedBox(height: AppSpace.xxl),
+          Container(width: 48, height: 1, color: colors.borderStrong),
+          const SizedBox(height: AppSpace.md),
+          Text(
+            'Audio temps réel  ·  WebRTC / WebSocket  ·  Stockage sécurisé',
+            style: AppText.caption.copyWith(
+              color: colors.inkMuted,
+              fontSize: 12,
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -249,6 +318,7 @@ class _KeyForm extends StatelessWidget {
     required this.onSubmit,
     required this.testing,
     required this.error,
+    this.compact = false,
   });
 
   final TextEditingController controller;
@@ -257,6 +327,7 @@ class _KeyForm extends StatelessWidget {
   final VoidCallback onSubmit;
   final bool testing;
   final String? error;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -264,7 +335,7 @@ class _KeyForm extends StatelessWidget {
 
     return StudioSurface(
       radius: AppRadius.lg,
-      padding: const EdgeInsets.all(AppSpace.xl),
+      padding: EdgeInsets.all(compact ? AppSpace.lg : AppSpace.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -279,14 +350,17 @@ class _KeyForm extends StatelessWidget {
             'Google.',
             style: AppText.bodySmall.copyWith(color: colors.inkSoft),
           ),
-          const SizedBox(height: AppSpace.lg),
+          SizedBox(height: compact ? AppSpace.md : AppSpace.lg),
           TextField(
             controller: controller,
             obscureText: obscure,
             autofillHints: null,
             autocorrect: false,
             enableSuggestions: false,
+            keyboardType: TextInputType.visiblePassword,
+            textCapitalization: TextCapitalization.none,
             textInputAction: TextInputAction.done,
+            scrollPadding: const EdgeInsets.only(bottom: 140),
             style: AppText.input.copyWith(
               color: colors.ink,
               letterSpacing: obscure ? 1.4 : 0.0,
@@ -301,6 +375,7 @@ class _KeyForm extends StatelessWidget {
               suffixIcon: IconButton(
                 tooltip: obscure ? 'Afficher la clé' : 'Masquer la clé',
                 onPressed: onToggleObscure,
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 icon: Icon(
                   obscure
                       ? Icons.visibility_off_outlined
@@ -339,7 +414,7 @@ class _KeyForm extends StatelessWidget {
               ),
             ),
           ],
-          const SizedBox(height: AppSpace.lg),
+          SizedBox(height: compact ? AppSpace.md : AppSpace.lg),
           StudioButton(
             onPressed: testing ? null : onSubmit,
             loading: testing,
@@ -347,11 +422,15 @@ class _KeyForm extends StatelessWidget {
             icon: Icons.arrow_forward_rounded,
             height: 50,
           ),
-          const SizedBox(height: AppSpace.md),
-          Text(
-            'Clé disponible sur aistudio.google.com/apikey',
-            textAlign: TextAlign.center,
-            style: AppText.caption.copyWith(color: colors.inkMuted),
+          SizedBox(height: compact ? AppSpace.sm : AppSpace.md),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              'Clé disponible sur aistudio.google.com/apikey',
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              style: AppText.caption.copyWith(color: colors.inkMuted),
+            ),
           ),
         ],
       ),

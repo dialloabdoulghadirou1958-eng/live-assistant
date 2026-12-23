@@ -71,6 +71,16 @@ class _FakeWebRtcEngine implements GeminiWebRtcEngine {
   }
 
   @override
+  Future<WebRtcMediaStats?> getMediaStats() async {
+    return const WebRtcMediaStats(
+      bytesSent: 5500,
+      bytesReceived: 6500,
+      packetsLost: 0,
+      jitterMs: 8.4,
+    );
+  }
+
+  @override
   Future<void> close() async {
     closed = true;
   }

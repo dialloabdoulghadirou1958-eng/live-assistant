@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../bandwidth_meter.dart';
 import 'gemini_connection_state.dart';
 
 /// Observable non-sensitive diagnostics store for the embedded backend and
@@ -25,6 +26,9 @@ class GeminiDiagnostics extends ChangeNotifier {
   int? _tokenMintMs;
   int? _webrtcConnectMs;
   int? _timeToFirstAudioMs;
+  BandwidthSnapshot _bandwidth = BandwidthSnapshot.empty;
+  int? _audioJitterMs;
+  int? _packetsLost;
   final List<DiagnosticEvent> _recentErrors = [];
   bool _disposed = false;
 
@@ -55,6 +59,9 @@ class GeminiDiagnostics extends ChangeNotifier {
     timeToFirstAudioMs: _timeToFirstAudioMs,
     recentErrors: List.unmodifiable(_recentErrors),
     lastError: _recentErrors.isEmpty ? null : _recentErrors.last.message,
+    bandwidth: _bandwidth,
+    audioJitterMs: _audioJitterMs,
+    packetsLost: _packetsLost,
   );
 
   void setTransportMode(LiveTransportMode mode) {
@@ -147,6 +154,22 @@ class GeminiDiagnostics extends ChangeNotifier {
     _notify();
   }
 
+  void setBandwidth(
+    BandwidthSnapshot snapshot, {
+    int? audioJitterMs,
+    int? packetsLost,
+  }) {
+    final changed =
+        _bandwidth != snapshot ||
+        _audioJitterMs != audioJitterMs ||
+        _packetsLost != packetsLost;
+    if (!changed) return;
+    _bandwidth = snapshot;
+    _audioJitterMs = audioJitterMs;
+    _packetsLost = packetsLost;
+    _notify();
+  }
+
   void recordError(String category, String message) {
     final safe = sanitizeSensitiveMessage(message).trim();
     if (safe.isEmpty) return;
@@ -178,6 +201,9 @@ class GeminiDiagnostics extends ChangeNotifier {
     _tokenMintMs = null;
     _webrtcConnectMs = null;
     _timeToFirstAudioMs = null;
+    _bandwidth = BandwidthSnapshot.empty;
+    _audioJitterMs = null;
+    _packetsLost = null;
     _notify();
   }
 

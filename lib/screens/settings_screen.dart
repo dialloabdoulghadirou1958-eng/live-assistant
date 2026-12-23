@@ -4,6 +4,7 @@ import '../app/atmosphere.dart';
 import '../app/motion.dart';
 import '../app/theme.dart';
 import '../models/transcript_entry.dart' show LiveSessionUiState;
+import '../services/bandwidth_meter.dart';
 import '../services/live_session_manager.dart';
 import '../services/user_settings.dart';
 import '../services/webrtc/gemini_connection_state.dart';
@@ -11,26 +12,58 @@ import '../services/webrtc/gemini_interaction_service.dart';
 import '../widgets/brand_mark.dart';
 import '../widgets/studio_button.dart';
 
-/// Settings screen for "Diapason".
+/// Settings screen for "Live Assistant".
 ///
 /// Reorganized by user priority:
 /// 1. Voix et langue
 /// 2. Modèle et personnalité (includes reset to default instruction)
 /// 3. Apparence (System / Light / Dark)
 /// 4. Clé API (real validation, masked input, confirmed removal)
-/// 5. Diagnostic de session (tabular metrics, shown when manager is provided)
+/// 5. Diagnostic de session (mesures réseau et audio locales en direct)
 /// 6. À propos (unboxed metadata separated by middots)
-class SettingsScreen extends StatefulWidget {
+class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, required this.settings, this.manager});
 
   final UserSettings settings;
   final LiveSessionManager? manager;
 
   @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Scaffold(
+      backgroundColor: colors.background,
+      body: StudioBackdrop(
+        child: SafeArea(
+          child: SettingsView(
+            settings: settings,
+            manager: manager,
+            onBack: () => Navigator.of(context).maybePop(),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+/// Settings body displaying voice, model, appearance, API key, diagnostics,
+/// and about sections.
+class SettingsView extends StatefulWidget {
+  const SettingsView({
+    super.key,
+    required this.settings,
+    this.manager,
+    this.onBack,
+  });
+
+  final UserSettings settings;
+  final LiveSessionManager? manager;
+  final VoidCallback? onBack;
+
+  @override
+  State<SettingsView> createState() => _SettingsViewState();
+}
+
+class _SettingsViewState extends State<SettingsView> {
   late final TextEditingController _keyController;
   late final TextEditingController _instructionController;
   bool _obscureKey = true;
@@ -58,78 +91,79 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final isNarrow = MediaQuery.sizeOf(context).width < 380;
+    final hPad = isNarrow ? AppSpace.md : AppSpace.lg;
 
-    return Scaffold(
-      backgroundColor: colors.background,
-      body: StudioBackdrop(
-        child: SafeArea(
-          child: Column(
-            children: [
-              _SettingsTopBar(onBack: () => Navigator.of(context).maybePop()),
-              const HairlineDivider(),
-              Expanded(
-                child: ListenableBuilder(
-                  listenable: settings,
-                  builder: (context, _) {
-                    return ListView(
-                      padding: const EdgeInsets.fromLTRB(
-                        AppSpace.lg,
-                        AppSpace.xl,
-                        AppSpace.lg,
-                        AppSpace.hero,
-                      ),
-                      children: [
-                        Center(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 640),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                const StudioSectionHeader(
-                                  title: 'Voix et langue',
-                                ),
-                                _buildVoiceGroup(colors),
-                                const SizedBox(height: AppSpace.section),
-                                const StudioSectionHeader(
-                                  title: 'Modèle et personnalité',
-                                ),
-                                _buildModelAndInstructionGroup(colors),
-                                const SizedBox(height: AppSpace.section),
-                                const StudioSectionHeader(title: 'Apparence'),
-                                _buildThemeGroup(colors),
-                                const SizedBox(height: AppSpace.section),
-                                const StudioSectionHeader(title: 'Clé API'),
-                                _buildKeyGroup(colors),
-                                if (widget.manager != null) ...[
-                                  const SizedBox(height: AppSpace.section),
-                                  const StudioSectionHeader(
-                                    title: 'Diagnostic de session',
-                                    description:
-                                        'Mesures locales non sensibles.',
-                                  ),
-                                  _buildDiagnosticsGroup(
-                                    colors,
-                                    widget.manager!,
-                                  ),
-                                ],
-                                const SizedBox(height: AppSpace.section),
-                                const StudioSectionHeader(title: 'À propos'),
-                                _buildAboutGroup(colors),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ],
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: () => FocusScope.of(context).unfocus(),
+      child: Column(
+        children: [
+          _SettingsTopBar(
+            title: 'Paramètres',
+            onBack: widget.onBack,
           ),
-        ),
+          const HairlineDivider(),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: settings,
+              builder: (context, _) {
+                return ListView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.fromLTRB(
+                    hPad,
+                    AppSpace.xl,
+                    hPad,
+                    AppSpace.hero,
+                  ),
+                  children: [
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 680),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const StudioSectionHeader(
+                              title: 'Voix et langue',
+                            ),
+                            _buildVoiceGroup(colors),
+                            const SizedBox(height: AppSpace.section),
+                            const StudioSectionHeader(
+                              title: 'Modèle et personnalité',
+                            ),
+                            _buildModelAndInstructionGroup(colors),
+                            const SizedBox(height: AppSpace.section),
+                            const StudioSectionHeader(title: 'Apparence'),
+                            _buildThemeGroup(colors),
+                            const SizedBox(height: AppSpace.section),
+                            const StudioSectionHeader(title: 'Clé API'),
+                            _buildKeyGroup(colors),
+                            if (widget.manager != null) ...[
+                              const SizedBox(height: AppSpace.section),
+                              const StudioSectionHeader(
+                                title: 'Diagnostic de session',
+                                description: 'Mesures locales non sensibles.',
+                              ),
+                              _buildDiagnosticsGroup(colors, widget.manager!),
+                            ],
+                            const SizedBox(height: AppSpace.section),
+                            const StudioSectionHeader(title: 'À propos'),
+                            _buildAboutGroup(colors),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }
+
 
   // ---------------------------------------------------------------------
   // 1. Voix et langue
@@ -264,6 +298,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   controller: _instructionController,
                   maxLines: 5,
                   minLines: 3,
+                  scrollPadding: const EdgeInsets.only(bottom: 120),
                   style: AppText.body.copyWith(
                     color: colors.ink,
                     fontSize: 14,
@@ -379,7 +414,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             autofillHints: null,
             autocorrect: false,
             enableSuggestions: false,
+            keyboardType: TextInputType.visiblePassword,
+            textCapitalization: TextCapitalization.none,
             textInputAction: TextInputAction.done,
+            scrollPadding: const EdgeInsets.only(bottom: 120),
             style: AppText.input.copyWith(
               color: colors.ink,
               letterSpacing: _obscureKey ? 1.4 : 0.0,
@@ -393,6 +431,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               suffixIcon: IconButton(
                 tooltip: _obscureKey ? 'Afficher la clé' : 'Masquer la clé',
                 onPressed: () => setState(() => _obscureKey = !_obscureKey),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                 icon: Icon(
                   _obscureKey
                       ? Icons.visibility_off_outlined
@@ -469,7 +508,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 LiveSessionUiState.disconnected => 'Prête (inactive)',
                 LiveSessionUiState.connecting => 'Connexion en cours',
                 LiveSessionUiState.listening => 'Connectée · écoute',
+                LiveSessionUiState.thinking => 'Connectée · traitement',
                 LiveSessionUiState.modelSpeaking => 'Connectée · réponse',
+                LiveSessionUiState.reconnecting => 'Reconnexion',
                 LiveSessionUiState.error => 'Erreur de session',
               };
 
@@ -641,6 +682,59 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 numeric: true,
               ),
               const HairlineDivider(),
+              _DiagnosticRow(
+                diag.bandwidth.isEstimated
+                    ? 'Débit montant (est.)'
+                    : 'Débit montant',
+                diag.bandwidth.totalBytes == 0 &&
+                        diag.bandwidth.uploadBytesPerSecond == 0
+                    ? '—'
+                    : BandwidthMeter.formatRate(
+                        diag.bandwidth.uploadBytesPerSecond,
+                      ),
+                numeric: true,
+              ),
+              const HairlineDivider(),
+              _DiagnosticRow(
+                diag.bandwidth.isEstimated
+                    ? 'Débit descendant (est.)'
+                    : 'Débit descendant',
+                diag.bandwidth.totalBytes == 0 &&
+                        diag.bandwidth.downloadBytesPerSecond == 0
+                    ? '—'
+                    : BandwidthMeter.formatRate(
+                        diag.bandwidth.downloadBytesPerSecond,
+                      ),
+                numeric: true,
+              ),
+              const HairlineDivider(),
+              _DiagnosticRow(
+                diag.bandwidth.isEstimated
+                    ? 'Données session (est.)'
+                    : 'Données session',
+                diag.bandwidth.totalBytes == 0
+                    ? '—'
+                    : '↑ ${BandwidthMeter.formatTotal(diag.bandwidth.totalBytesSent)}'
+                          ' · ↓ ${BandwidthMeter.formatTotal(diag.bandwidth.totalBytesReceived)}',
+                numeric: true,
+              ),
+              if (isWebRtc && diag.audioJitterMs != null) ...[
+                const HairlineDivider(),
+                _DiagnosticRow(
+                  'Gigue audio (jitter)',
+                  '${diag.audioJitterMs} ms',
+                  numeric: true,
+                ),
+              ],
+              if (isWebRtc && diag.packetsLost != null) ...[
+                const HairlineDivider(),
+                _DiagnosticRow(
+                  'Paquets perdus',
+                  '${diag.packetsLost}',
+                  numeric: true,
+                ),
+              ],
+              const HairlineDivider(),
               _DiagnosticRow('Reconnexions', reconnects, numeric: true),
               if (diag.lastError != null) ...[
                 const HairlineDivider(),
@@ -703,8 +797,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: AppSpace.md),
           Text(
-            'Conversation vocale temps réel directe avec Google Gemini Live '
-            '(${settings.model}) via WebSocket, sans backend personnel.',
+            settings.transportMode == LiveTransportMode.webrtc
+                ? 'Conversation vocale temps réel avec Google Gemini Live '
+                      '(${settings.model}) via WebRTC natif (jeton temporaire).'
+                : 'Conversation vocale temps réel directe avec Google Gemini '
+                      'Live (${settings.model}) via WebSocket, sans backend '
+                      'personnel.',
             style: AppText.bodySmall.copyWith(
               color: colors.inkSoft,
               height: 1.5,
@@ -836,7 +934,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       isScrollControlled: true,
       builder: (sheetContext) {
         final colors = AppColors.of(sheetContext);
-        final maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.72;
+        final sheetSize = MediaQuery.sizeOf(sheetContext);
+        final isNarrowSheet = sheetSize.width < 400;
+        final hPad = isNarrowSheet ? AppSpace.lg : AppSpace.xxl;
+        final maxHeight = sheetSize.height * 0.78;
         return SafeArea(
           top: false,
           child: ConstrainedBox(
@@ -846,17 +947,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpace.xxl,
-                    0,
-                    AppSpace.xxl,
-                    AppSpace.md,
-                  ),
+                  padding: EdgeInsets.fromLTRB(hPad, 0, hPad, AppSpace.md),
                   child: Text(
                     title,
                     style: AppText.headline.copyWith(
                       color: colors.ink,
-                      fontSize: 28,
+                      fontSize: isNarrowSheet ? 25 : 28,
                     ),
                   ),
                 ),
@@ -949,32 +1045,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
 // ---------------------------------------------------------------------------
 
 class _SettingsTopBar extends StatelessWidget {
-  const _SettingsTopBar({required this.onBack});
+  const _SettingsTopBar({required this.title, this.onBack});
 
-  final VoidCallback onBack;
+  final String title;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 600;
+    final isNarrow = width < 380;
+    final hPad = onBack != null
+        ? AppSpace.sm
+        : (isNarrow ? AppSpace.md : AppSpace.lg);
     return SizedBox(
-      height: 60,
+      height: compact ? 56 : 64,
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 672),
+          constraints: const BoxConstraints(maxWidth: 680),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm),
+            padding: EdgeInsets.symmetric(horizontal: hPad),
             child: Row(
               children: [
-                StudioIconButton(
-                  icon: Icons.arrow_back_rounded,
-                  tooltip: 'Retour',
-                  semanticLabel: 'Retour à l’accueil',
-                  onPressed: onBack,
-                ),
-                const SizedBox(width: AppSpace.xs),
+                if (onBack != null) ...[
+                  StudioIconButton(
+                    icon: Icons.arrow_back_rounded,
+                    tooltip: 'Retour',
+                    semanticLabel: 'Retour à l’accueil',
+                    onPressed: onBack,
+                  ),
+                  const SizedBox(width: AppSpace.xs),
+                ],
                 Expanded(
                   child: Text(
-                    'Paramètres',
+                    title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppText.screenTitle.copyWith(color: colors.ink),
@@ -1093,12 +1198,24 @@ class _ThemeSegment extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final reduced = MediaQuery.disableAnimationsOf(context);
+    final stacked = MediaQuery.sizeOf(context).width < 390;
     final (icon, label) = switch (mode) {
       ThemeMode.system => (Icons.brightness_auto_outlined, 'Système'),
       ThemeMode.light => (Icons.light_mode_outlined, 'Clair'),
       ThemeMode.dark => (Icons.dark_mode_outlined, 'Sombre'),
     };
     final fg = selected ? colors.ink : colors.inkSoft;
+
+    final labelText = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: AppText.label.copyWith(
+        color: fg,
+        fontSize: stacked ? 11.5 : 12.5,
+        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+      ),
+    );
 
     return Semantics(
       button: true,
@@ -1124,28 +1241,28 @@ class _ThemeSegment extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(icon, size: 16, color: fg),
-                  const SizedBox(width: 5),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.label.copyWith(
-                        color: fg,
-                        fontSize: 12.5,
-                        fontWeight: selected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ],
+              padding: EdgeInsets.symmetric(
+                horizontal: stacked ? 4 : 6,
+                vertical: stacked ? 8 : 10,
               ),
+              child: stacked
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(icon, size: 17, color: fg),
+                        const SizedBox(height: 3),
+                        labelText,
+                      ],
+                    )
+                  : Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(icon, size: 16, color: fg),
+                        const SizedBox(width: 5),
+                        Flexible(child: labelText),
+                      ],
+                    ),
             ),
           ),
         ),
@@ -1199,19 +1316,22 @@ class _TransportSelector extends StatelessWidget {
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
                       onTap: () => onChanged(m),
-                      child: Center(
-                        child: Text(
-                          m == LiveTransportMode.webrtc
-                              ? 'WebRTC (v1beta)'
-                              : 'WebSocket',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.label.copyWith(
-                            color: m == mode ? colors.ink : colors.inkSoft,
-                            fontSize: 12.5,
-                            fontWeight: m == mode
-                                ? FontWeight.w600
-                                : FontWeight.w500,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Center(
+                          child: Text(
+                            m == LiveTransportMode.webrtc
+                                ? 'WebRTC (v1beta)'
+                                : 'WebSocket',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.label.copyWith(
+                              color: m == mode ? colors.ink : colors.inkSoft,
+                              fontSize: 12.5,
+                              fontWeight: m == mode
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                            ),
                           ),
                         ),
                       ),
@@ -1239,19 +1359,22 @@ class _DiagnosticRow extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpace.md),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
+            flex: 5,
             child: Text(
               label,
               style: AppText.bodySmall.copyWith(color: colors.inkSoft),
             ),
           ),
-          const SizedBox(width: AppSpace.md),
-          Flexible(
+          const SizedBox(width: AppSpace.sm),
+          Expanded(
+            flex: 6,
             child: Text(
               value,
               textAlign: TextAlign.right,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: (numeric ? AppText.mono : AppText.bodySmall).copyWith(
                 color: colors.ink,

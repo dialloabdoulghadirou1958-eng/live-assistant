@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:gemini_live/gemini_live.dart' show LiveTranscriptItem;
 import 'package:http/http.dart' as http;
 
+import '../bandwidth_meter.dart';
 import '../reconnect_policy.dart';
 import 'flutter_webrtc_engine.dart';
 import 'gemini_backend_client.dart';
@@ -60,7 +61,10 @@ class GeminiWebRTCTransport extends ChangeNotifier {
   GeminiSessionRequest? _activeRequest;
   Completer<void>? _connectedCompleter;
   Timer? _reconnectTimer;
+  Timer? _statsTimer;
   Stopwatch? _connectClock;
+  final BandwidthMeter _bandwidthMeter = BandwidthMeter(isEstimated: false);
+  bool _statsInFlight = false;
 
   int _generation = 0;
   int _reconnectAttempt = 0;
@@ -95,6 +99,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     _transcripts.clear();
     _activeModelText = '';
     _activeUserText = '';
+    _bandwidthMeter.reset();
     _diagnostics.resetSessionMetrics();
     _diagnostics.setTransportMode(LiveTransportMode.webrtc);
 
@@ -223,6 +228,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
         WebRtcConnectionPhase.connected,
         connectMs: connectSw.elapsedMilliseconds,
       );
+      _startStatsPolling(gen);
       await engine.setSpeakerphoneOn(_speakerphoneOn);
       notifyListeners();
       return null;
@@ -235,7 +241,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
         gen,
         'Délai dépassé lors de l’établissement de la connexion WebRTC.',
       );
-    } on Exception catch (e) {
+    } on Object catch (e) {
       connectSw.stop();
       debugPrint('WebRTC connect failed (${e.runtimeType})');
       return _failConnection(
@@ -331,6 +337,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
       if (completer != null && !completer.isCompleted) {
         completer.complete();
       }
+      _startStatsPolling(gen);
       notifyListeners();
       return;
     }
@@ -493,9 +500,51 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     });
   }
 
+  void _startStatsPolling(int gen) {
+    if (_statsTimer != null || _disposed || _isClosing || !_isCurrent(gen)) {
+      return;
+    }
+    _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      unawaited(_pollMediaStats(gen));
+    });
+  }
+
+  void _stopStatsPolling() {
+    _statsTimer?.cancel();
+    _statsTimer = null;
+    _statsInFlight = false;
+  }
+
+  Future<void> _pollMediaStats(int gen) async {
+    if (_statsInFlight || !_isCurrent(gen) || _isClosing || !_isConnected) {
+      return;
+    }
+    final engine = _engine;
+    if (engine == null) return;
+    _statsInFlight = true;
+    try {
+      final stats = await engine.getMediaStats();
+      if (stats == null || !_isCurrent(gen) || _isClosing || !_isConnected) {
+        return;
+      }
+      final bw = _bandwidthMeter.updateFromCumulative(
+        bytesSent: stats.bytesSent,
+        bytesReceived: stats.bytesReceived,
+      );
+      _diagnostics.setBandwidth(
+        bw,
+        audioJitterMs: stats.jitterMs?.round(),
+        packetsLost: stats.packetsLost,
+      );
+    } finally {
+      _statsInFlight = false;
+    }
+  }
+
   Future<String> _failConnection(int gen, String message) async {
     final safe = sanitizeSensitiveMessage(message);
     if (_isCurrent(gen)) {
+      _stopStatsPolling();
       _isConnected = false;
       _isReconnecting = false;
       _diagnostics.setWebRtcPhase(WebRtcConnectionPhase.failed);
@@ -553,6 +602,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     _isClosing = true;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _stopStatsPolling();
     _isConnected = false;
     _isReconnecting = false;
 
@@ -593,6 +643,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     _generation++;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _stopStatsPolling();
     final engine = _engine;
     _engine = null;
     if (engine != null) {

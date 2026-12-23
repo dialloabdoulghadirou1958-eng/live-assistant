@@ -82,6 +82,8 @@ const NO_CACHE_FILES = new Set([
   'index.html',
   'flutter_bootstrap.js',
   'flutter_service_worker.js',
+  'flutter.js',
+  'main.dart.js',
   'manifest.json',
   'precache_manifest.json',
   'version.json',
@@ -93,7 +95,7 @@ const gzipCache = new Map();
 function getCacheControl(relPath) {
   const baseName = path.posix.basename(relPath);
   if (NO_CACHE_FILES.has(baseName)) {
-    return 'no-cache';
+    return 'no-store, no-cache, must-revalidate';
   }
   if (relPath.startsWith('canvaskit/')) {
     // Non-content-hashed local CanvasKit/Skwasm assets must not be immutable.
@@ -103,7 +105,7 @@ function getCacheControl(relPath) {
   if (/\.[0-9a-f]{8,}\./i.test(baseName)) {
     return 'public, max-age=31536000, immutable';
   }
-  return 'public, max-age=3600';
+  return 'no-cache, must-revalidate';
 }
 
 function getFilePayload(filePath, stat, useGzip) {

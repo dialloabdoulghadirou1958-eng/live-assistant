@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 
+import '../bandwidth_meter.dart';
+
 /// Active transport used by the live session manager.
 enum LiveTransportMode {
   /// Native WebRTC transport via Gemini Live Interactions API (`v1beta`).
@@ -192,6 +194,9 @@ class GeminiDiagnosticsSnapshot {
     required this.timeToFirstAudioMs,
     required this.recentErrors,
     required this.lastError,
+    this.bandwidth = BandwidthSnapshot.empty,
+    this.audioJitterMs,
+    this.packetsLost,
   });
 
   final LiveTransportMode transportMode;
@@ -214,6 +219,9 @@ class GeminiDiagnosticsSnapshot {
   final int? timeToFirstAudioMs;
   final List<DiagnosticEvent> recentErrors;
   final String? lastError;
+  final BandwidthSnapshot bandwidth;
+  final int? audioJitterMs;
+  final int? packetsLost;
 
   static const empty = GeminiDiagnosticsSnapshot(
     transportMode: LiveTransportMode.websocket,
@@ -236,6 +244,9 @@ class GeminiDiagnosticsSnapshot {
     timeToFirstAudioMs: null,
     recentErrors: [],
     lastError: null,
+    bandwidth: BandwidthSnapshot.empty,
+    audioJitterMs: null,
+    packetsLost: null,
   );
 }
 

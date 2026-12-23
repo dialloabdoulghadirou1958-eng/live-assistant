@@ -6,14 +6,13 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Live Assistant — conversation vocale temps réel avec Google Gemini Live.">
-  <meta name="theme-color" content="#F7F6F3" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0E0F10" media="(prefers-color-scheme: dark)">
-  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#090A0C">
+  <meta name="color-scheme" content="dark light">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Live Assistant">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
@@ -29,26 +28,27 @@
       padding: 0;
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
-      background: #F7F6F3;
-      color: #141413;
+      overscroll-behavior: none;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-text-size-adjust: 100%;
+      background: #090A0C;
+      color: #F3F2EE;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
 
-    @media (prefers-color-scheme: dark) {
-      html, body {
-        background: #0E0F10;
-        color: #F2F1EE;
-      }
-      #flutter-loader .loader-sub {
-        color: #B0AEA8;
-      }
-      #flutter-loader .loader-bar {
-        background: #F2F1EE;
-      }
-      #flutter-loader .loader-bar.center {
-        background: #3AB8A4;
-      }
+    #flutter-loader .loader-sub {
+      color: #A9B0BC;
+    }
+
+    #flutter-loader .loader-bar {
+      background: #F3F2EE;
+    }
+
+    #flutter-loader .loader-bar.center {
+      background: #2DD4BF;
     }
 
     #flutter-loader {
@@ -79,9 +79,9 @@
     }
 
     #flutter-loader .loader-bar {
-      width: 4px;
+      width: 3.5px;
       border-radius: 4px;
-      background: #141413;
+      background: #F3F2EE;
       animation: loader-breathe 1.2s ease-in-out infinite;
     }
 
@@ -92,7 +92,7 @@
 
     #flutter-loader .loader-bar.center {
       height: 30px;
-      background: #0E6B5E;
+      background: #2DD4BF;
       animation-delay: 0.16s;
     }
 
@@ -109,7 +109,7 @@
 
     #flutter-loader .loader-sub {
       font-size: 13px;
-      color: #52504B;
+      color: #7E8694;
       text-align: center;
       max-width: 260px;
       padding: 0 16px;
@@ -157,6 +157,6 @@
 
   <!-- flutter_soloud (web): required since plugin v5 to init the WASM engine -->
   <script src="assets/packages/flutter_soloud/web/init_soloud.js" defer></script>
-  <script src="flutter_bootstrap.js" async></script>
+  <script src="flutter_bootstrap.js?v=20261223c" async></script>
 </body>
 </html>

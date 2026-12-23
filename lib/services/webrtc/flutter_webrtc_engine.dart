@@ -221,6 +221,65 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
   }
 
   @override
+  Future<WebRtcMediaStats?> getMediaStats() async {
+    final pc = _peerConnection;
+    if (_closed || pc == null) return null;
+    try {
+      final reports = await pc.getStats();
+      var bytesSent = 0;
+      var bytesReceived = 0;
+      int? packetsLost;
+      double? maxJitterMs;
+
+      for (final report in reports) {
+        final values = report.values;
+        final kind = values['kind'] ?? values['mediaType'];
+        if (kind != 'audio') continue;
+
+        if (report.type == 'outbound-rtp') {
+          bytesSent += _asInt(values['bytesSent']);
+        } else if (report.type == 'inbound-rtp') {
+          bytesReceived += _asInt(values['bytesReceived']);
+          final lost = values['packetsLost'];
+          if (lost != null) {
+            packetsLost = (packetsLost ?? 0) + _asInt(lost);
+          }
+          final jitterSec = _asDouble(values['jitter']);
+          if (jitterSec != null) {
+            final ms = jitterSec * 1000.0;
+            if (maxJitterMs == null || ms > maxJitterMs) {
+              maxJitterMs = ms;
+            }
+          }
+        }
+      }
+
+      return WebRtcMediaStats(
+        bytesSent: bytesSent,
+        bytesReceived: bytesReceived,
+        packetsLost: packetsLost,
+        jitterMs: maxJitterMs,
+      );
+    } catch (e) {
+      debugPrint('WebRTC getStats failed (${e.runtimeType})');
+      return null;
+    }
+  }
+
+  int _asInt(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.round();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+
+  double? _asDouble(Object? value) {
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value);
+    return null;
+  }
+
+  @override
   Future<void> close() async {
     if (_closed) return;
     _closed = true;

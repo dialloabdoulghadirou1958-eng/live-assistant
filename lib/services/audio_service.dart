@@ -22,10 +22,14 @@ import 'live_audio_service.dart';
 /// just before a barge-in can never resurrect the interrupted response.
 class AudioService implements LiveAudioService {
   /// Target pre-buffer before playback unpauses (SoLoud defaults to 2.0 s).
-  static const double _bufferingTimeNeedsSeconds = 0.12;
+  /// 220 ms absorbs typical mobile Wi-Fi/4G jitter without stalling mid-word.
+  static const double _bufferingTimeNeedsSeconds = 0.22;
 
   /// Upper bound for the continuous playback buffer (SoLoud defaults to 100 MB).
   static const Duration _maxBufferSizeDuration = Duration(seconds: 30);
+
+  /// 100 ms of 16 kHz / 16-bit / mono PCM per platform-channel batch.
+  static const int _micStreamBufferBytes = 3200;
 
   AudioRecorder? _recorder;
   StreamSubscription<Uint8List>? _micSub;
@@ -36,6 +40,7 @@ class AudioService implements LiveAudioService {
   Future<void>? _soloudInit;
   bool _soloudInitialized = false;
   Future<void> _playChain = Future<void>.value();
+  int _pendingPlayOps = 0;
   int _playbackEpoch = 0;
   bool _disposed = false;
 
@@ -81,6 +86,7 @@ class AudioService implements LiveAudioService {
           encoder: AudioEncoder.pcm16bits,
           sampleRate: 16000,
           numChannels: 1,
+          streamBufferSize: _micStreamBufferBytes,
           autoGain: true,
           echoCancel: true,
           noiseSuppress: true,
@@ -154,16 +160,43 @@ class AudioService implements LiveAudioService {
   }
 
   Future<void> _enqueuePlayback(Future<void> Function() operation) {
-    final task = _playChain.then((_) => operation());
+    _pendingPlayOps++;
+    final task = _playChain.then((_) => operation()).whenComplete(() {
+      _pendingPlayOps--;
+    });
     _playChain = task.catchError((Object e) {
       debugPrint('Playback operation failed (${e.runtimeType})');
     });
     return _playChain;
   }
 
+  void _appendChunkSync(Uint8List pcm) {
+    final source = _playbackSource!;
+    SoLoud.instance.addAudioDataStream(source, pcm);
+    _outputAmplitude.value = pcmAmplitude(pcm);
+    // (Re)start playback only when our own voice handle is missing or ended,
+    // avoiding interference with any unrelated SoLoud voices.
+    final handle = _playbackHandle;
+    final isPlaying =
+        handle != null && SoLoud.instance.getIsValidVoiceHandle(handle);
+    if (!isPlaying) {
+      _playbackHandle = SoLoud.instance.play(source);
+    }
+  }
+
   @override
   Future<void> playPcmChunk(Uint8List pcm) {
     if (_disposed || pcm.isEmpty) return Future<void>.value();
+    // Fast path: feed SoLoud synchronously once initialized and idle so rapid
+    // PCM chunks do not accumulate extra microtask hops.
+    if (_pendingPlayOps == 0 && _soloudInitialized && _playbackSource != null) {
+      try {
+        _appendChunkSync(pcm);
+      } catch (e) {
+        debugPrint('Playback fast-path failed (${e.runtimeType})');
+      }
+      return Future<void>.value();
+    }
     final epoch = _playbackEpoch;
     return _enqueuePlayback(() async {
       if (_disposed || epoch != _playbackEpoch) return;
@@ -177,17 +210,7 @@ class AudioService implements LiveAudioService {
         bufferingTimeNeeds: _bufferingTimeNeedsSeconds,
         maxBufferSizeDuration: _maxBufferSizeDuration,
       );
-      final source = _playbackSource!;
-      SoLoud.instance.addAudioDataStream(source, pcm);
-      _outputAmplitude.value = pcmAmplitude(pcm);
-      // (Re)start playback only when our own voice handle is missing or ended,
-      // avoiding interference with any unrelated SoLoud voices.
-      final handle = _playbackHandle;
-      final isPlaying =
-          handle != null && SoLoud.instance.getIsValidVoiceHandle(handle);
-      if (!isPlaying) {
-        _playbackHandle = SoLoud.instance.play(source);
-      }
+      _appendChunkSync(pcm);
     });
   }
 

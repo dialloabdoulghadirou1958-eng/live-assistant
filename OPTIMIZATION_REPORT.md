@@ -96,7 +96,7 @@ Android configuré dans le dépôt : AGP `9.3.1`, Kotlin `2.4.20`, Gradle `9.5.0
 | Analyse statique | `flutter analyze` | ✅ `No issues found! (ran in 11.1s)` |
 | Compilation Web release | `flutter build web --release --no-pub --no-wasm-dry-run` + suppression `.js.symbols` | ✅ `✓ Built build/web` en `40.9s`, tree-shaking icônes `99.7%`, `0` fichier `.symbols` restant. |
 | Navigateur réel (Chromium) | `playwright-cli` sur `http://localhost:3000` (`1440×900` & `390×844`) | ✅ `readyState: complete`, `hasFlutter: true`, `loaderVisible: false`, **0 erreur console, 0 avertissement**. Captures desktop et mobile inspectées visuellement. |
-| Tests unitaires / intégration | `flutter test test/webrtc_backend_test.dart` | ⚠️ **Bloqué par l'environnement** : `flutter_soloud-5.6.1/hook/build.dart` échoue faute de compilateur `clang` sur `linux_x64` (`gcc`/`g++` uniquement). |
+| Tests unitaires / intégration | `flutter test` | ✅ **`72/72` tests réussis** (avec `clang 14.0.6` dans `~/.local/bin`) ; a permis d'identifier et corriger l'initialisation eager de `LiveSessionManager` en mode WebSocket et la capture `on Object` (dont `StateError`) dans `GeminiWebRTCTransport`. |
 | Compilation APK Android ARM64 | `flutter build apk --release --target-platform android-arm64 ...` | ⚠️ **Non exécutable ici** : aucun Android SDK, `java`, `adb` ni téléphone physique dans ce conteneur. |
 | Connexion réelle Gemini Live API | WebRTC / WebSocket | ⚠️ **Non exécutable ici** : aucune clé `GEMINI_API_KEY` active disponible. |
 

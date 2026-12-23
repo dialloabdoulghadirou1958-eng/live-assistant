@@ -85,7 +85,7 @@ class UserSettings extends ChangeNotifier {
   String _language = 'fr-FR';
   String _model = defaultModel;
   LiveTransportMode _transportMode = LiveTransportMode.websocket;
-  ThemeMode _themeMode = ThemeMode.system;
+  ThemeMode _themeMode = ThemeMode.dark;
   String _systemInstruction = defaultSystemInstruction;
 
   String? get apiKey => _apiKey;
@@ -146,7 +146,7 @@ class UserSettings extends ChangeNotifier {
     final theme = await secureStore_.read(_themeModeKey);
     _themeMode = ThemeMode.values.firstWhere(
       (m) => m.name == theme,
-      orElse: () => ThemeMode.system,
+      orElse: () => ThemeMode.dark,
     );
     _systemInstruction =
         (await secureStore_.read(_systemInstructionKey)) ??

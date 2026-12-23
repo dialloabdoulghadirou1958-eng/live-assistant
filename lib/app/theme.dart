@@ -218,50 +218,50 @@ class AppColors extends ThemeExtension<AppColors> {
   bool get isDark => brightness == Brightness.dark;
 
   static const light = AppColors(
-    background: Color(0xFFF7F6F3),
+    background: Color(0xFFF6F5F1),
     surface: Color(0xFFFFFFFF),
-    surfaceRaised: Color(0xFFEFECE6),
-    border: Color(0xFFE2DDD4),
-    borderStrong: Color(0xFFC7BFB1),
-    ink: Color(0xFF141413),
-    inkSoft: Color(0xFF52504B),
-    inkMuted: Color(0xFF69665F),
-    accent: Color(0xFF0E6B5E),
-    accentSoft: Color(0xFFE3EFED),
+    surfaceRaised: Color(0xFFECEAE3),
+    border: Color(0xFFE0DBD2),
+    borderStrong: Color(0xFFC5BEB0),
+    ink: Color(0xFF111214),
+    inkSoft: Color(0xFF4F4E4A),
+    inkMuted: Color(0xFF64625B),
+    accent: Color(0xFF0D7A6E),
+    accentSoft: Color(0xFFE1F1EE),
     onAccent: Color(0xFFFFFFFF),
-    speaking: Color(0xFF9E4B15),
-    speakingSoft: Color(0xFFF8ECE3),
+    speaking: Color(0xFF9F5019),
+    speakingSoft: Color(0xFFF7EBE2),
     onSpeaking: Color(0xFFFFFFFF),
-    success: Color(0xFF0E6B5E),
-    successSoft: Color(0xFFE3EFED),
+    success: Color(0xFF0D7A6E),
+    successSoft: Color(0xFFE1F1EE),
     error: Color(0xFFB42318),
     errorSoft: Color(0xFFFCECEB),
-    shadow: Color(0xFF141413),
-    scrim: Color(0x47141413),
+    shadow: Color(0xFF111214),
+    scrim: Color(0x4D090A0C),
     brightness: Brightness.light,
   );
 
   static const dark = AppColors(
-    background: Color(0xFF0E0F10),
-    surface: Color(0xFF17181A),
-    surfaceRaised: Color(0xFF222427),
-    border: Color(0xFF2C2F33),
-    borderStrong: Color(0xFF40444B),
-    ink: Color(0xFFF2F1EE),
-    inkSoft: Color(0xFFB0AEA8),
-    inkMuted: Color(0xFF8C8A83),
-    accent: Color(0xFF3AB8A4),
-    accentSoft: Color(0xFF142E2A),
-    onAccent: Color(0xFF071B18),
-    speaking: Color(0xFFE69148),
-    speakingSoft: Color(0xFF2E2014),
-    onSpeaking: Color(0xFF211206),
-    success: Color(0xFF3AB8A4),
-    successSoft: Color(0xFF142E2A),
-    error: Color(0xFFF06A5E),
-    errorSoft: Color(0xFF331917),
+    background: Color(0xFF090A0C),
+    surface: Color(0xFF101215),
+    surfaceRaised: Color(0xFF181B20),
+    border: Color(0xFF23272F),
+    borderStrong: Color(0xFF363C47),
+    ink: Color(0xFFF3F2EE),
+    inkSoft: Color(0xFFA9B0BC),
+    inkMuted: Color(0xFF7E8694),
+    accent: Color(0xFF2DD4BF),
+    accentSoft: Color(0xFF0C2A27),
+    onAccent: Color(0xFF041B18),
+    speaking: Color(0xFFE7A35B),
+    speakingSoft: Color(0xFF2B1F12),
+    onSpeaking: Color(0xFF1F1205),
+    success: Color(0xFF2DD4BF),
+    successSoft: Color(0xFF0C2A27),
+    error: Color(0xFFF26D62),
+    errorSoft: Color(0xFF2D1615),
     shadow: Color(0xFF000000),
-    scrim: Color(0x99000000),
+    scrim: Color(0xB3000000),
     brightness: Brightness.dark,
   );
 
@@ -347,7 +347,7 @@ class AppColors extends ThemeExtension<AppColors> {
 
 /// Material 3 theme builder for "Diapason".
 abstract final class AppTheme {
-  static const seed = Color(0xFF0E6B5E);
+  static const seed = Color(0xFF2DD4BF);
 
   static ThemeData light() => _build(AppColors.light);
 

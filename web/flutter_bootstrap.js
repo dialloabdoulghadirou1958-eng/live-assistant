@@ -13,6 +13,17 @@
     suppressMultithreadingWarning: true,
   };
 
+  // Bust any previously cached unhashed main.dart.js in the user's browser.
+  if (Array.isArray(window._flutter.buildConfig.builds)) {
+    var cacheBust = 'v=' + Date.now();
+    window._flutter.buildConfig.builds = window._flutter.buildConfig.builds.map(function (b) {
+      if (b && b.mainJsPath && b.mainJsPath.indexOf('?') === -1) {
+        return Object.assign({}, b, { mainJsPath: b.mainJsPath + '?' + cacheBust });
+      }
+      return b;
+    });
+  }
+
   function getDart2JsBuilds(builds) {
     if (!Array.isArray(builds)) return [];
     return builds.filter(function (b) {
