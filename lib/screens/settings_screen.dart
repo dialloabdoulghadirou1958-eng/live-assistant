@@ -849,6 +849,21 @@ class _SettingsViewState extends State<SettingsView> {
                                   ' (${diag.bandwidth.uplinkSavingsPercent.toStringAsFixed(0)} % ↑)',
                         numeric: true,
                       ),
+                      if (diag.wsCompressionLabel != null) ...[
+                        const HairlineDivider(),
+                        _DiagnosticRow(
+                          'Compression WS',
+                          diag.wsCompressionLabel!,
+                        ),
+                      ],
+                      if (diag.wsExtensionsNegotiated != null) ...[
+                        const HairlineDivider(),
+                        _DiagnosticRow(
+                          'Extensions WS négociées',
+                          diag.wsExtensionsNegotiated!,
+                          numeric: true,
+                        ),
+                      ],
                     ],
                     if (isWebRtc) ...[
                       const HairlineDivider(),
@@ -1588,6 +1603,59 @@ class _DataProfileSelector extends StatelessWidget {
   final NetworkDataProfile profile;
   final ValueChanged<NetworkDataProfile> onChanged;
 
+  Widget _buildOption(
+    BuildContext context,
+    NetworkDataProfile p,
+    AppColors colors,
+    bool reduced,
+  ) {
+    final selected = p == profile;
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: 'Profil réseau ${p.label}',
+        excludeSemantics: true,
+        onTap: () => onChanged(p),
+        child: AnimatedContainer(
+          duration: reduced ? Duration.zero : AppMotion.micro,
+          curve: AppMotion.emphasized,
+          constraints: const BoxConstraints(minHeight: 42),
+          decoration: BoxDecoration(
+            color: selected ? colors.surface : Colors.transparent,
+            borderRadius: BorderRadius.circular(AppRadius.sm + 1),
+            border: Border.all(
+              color: selected ? colors.border : Colors.transparent,
+            ),
+          ),
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(AppRadius.sm + 1),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => onChanged(p),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Center(
+                  child: Text(
+                    p.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.label.copyWith(
+                      color: selected ? colors.ink : colors.inkSoft,
+                      fontSize: 12.5,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
@@ -1598,55 +1666,33 @@ class _DataProfileSelector extends StatelessWidget {
         color: colors.surfaceRaised,
         borderRadius: BorderRadius.circular(AppRadius.md),
       ),
-      child: Row(
+      child: Column(
         children: [
-          for (final p in NetworkDataProfile.values)
-            Expanded(
-              child: Semantics(
-                button: true,
-                selected: p == profile,
-                label: 'Profil réseau ${p.label}',
-                excludeSemantics: true,
-                onTap: () => onChanged(p),
-                child: AnimatedContainer(
-                  duration: reduced ? Duration.zero : AppMotion.micro,
-                  curve: AppMotion.emphasized,
-                  constraints: const BoxConstraints(minHeight: 44),
-                  decoration: BoxDecoration(
-                    color: p == profile ? colors.surface : Colors.transparent,
-                    borderRadius: BorderRadius.circular(AppRadius.sm + 1),
-                    border: Border.all(
-                      color: p == profile ? colors.border : Colors.transparent,
-                    ),
-                  ),
-                  child: Material(
-                    color: Colors.transparent,
-                    borderRadius: BorderRadius.circular(AppRadius.sm + 1),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => onChanged(p),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: Center(
-                          child: Text(
-                            p.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppText.label.copyWith(
-                              color: p == profile ? colors.ink : colors.inkSoft,
-                              fontSize: 12.5,
-                              fontWeight: p == profile
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+          Row(
+            children: [
+              _buildOption(context, NetworkDataProfile.balanced, colors, reduced),
+              const SizedBox(width: 3),
+              _buildOption(context, NetworkDataProfile.dataSaver, colors, reduced),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Row(
+            children: [
+              _buildOption(
+                context,
+                NetworkDataProfile.extremeEconomy,
+                colors,
+                reduced,
               ),
-            ),
+              const SizedBox(width: 3),
+              _buildOption(
+                context,
+                NetworkDataProfile.highQuality,
+                colors,
+                reduced,
+              ),
+            ],
+          ),
         ],
       ),
     );

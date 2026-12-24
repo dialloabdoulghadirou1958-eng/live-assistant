@@ -15,6 +15,7 @@ import 'network_profile.dart';
 import 'reconnect_policy.dart';
 import 'user_settings.dart';
 import 'ws_audio_optimizer.dart';
+import 'ws_transport_connector.dart';
 import 'webrtc/gemini_backend_client.dart';
 import 'webrtc/gemini_connection_state.dart';
 import 'webrtc/gemini_diagnostics.dart';
@@ -81,6 +82,9 @@ class LiveSessionManager extends ChangeNotifier {
     _ownsWebRtc = webrtcTransport == null;
     _diagnostics.setTransportMode(settings.transportMode);
     _diagnostics.setNetworkProfileLabel(settings.dataProfile.label);
+    _diagnostics.setWsCompressionStatus(
+      policyLabel: settings.dataProfile.webSocketConfig.compressionPolicy.label,
+    );
     _diagnostics.setBackendKind(_backend.backendKindLabel);
     unawaited(audio_.setSpeakerphoneOn(settings.speakerphoneEnabled));
     unawaited(_webrtc.setSpeakerphoneOn(settings.speakerphoneEnabled));
@@ -143,7 +147,6 @@ class LiveSessionManager extends ChangeNotifier {
   final LocalVadSilenceGate _vadGate;
   final PcmChunkCoalescer _coalescer;
 
-  GoogleGenAI? _client;
   GeminiLiveSessionController? _controller;
   String? _clientApiKey;
   String _lastSystemInstruction;
@@ -962,10 +965,26 @@ class LiveSessionManager extends ChangeNotifier {
 
   void _rebuildClient(String apiKey) {
     _teardownClient();
-    _client = GoogleGenAI(apiKey: apiKey);
+    final service = LiveService(
+      apiKey: apiKey,
+      connector: buildWsTransportConnector(
+        policyProvider: () =>
+            settings_.dataProfile.webSocketConfig.compressionPolicy,
+        onNegotiated: ({required requested, required accepted}) {
+          final acceptedLabel = accepted.trim().isEmpty
+              ? 'aucune (refusée/ignorée)'
+              : accepted.trim();
+          _diagnostics.setWsCompressionStatus(
+            policyLabel:
+                settings_.dataProfile.webSocketConfig.compressionPolicy.label,
+            negotiatedExtensions: acceptedLabel,
+          );
+        },
+      ),
+    );
     _clientApiKey = apiKey;
     _controller = GeminiLiveSessionController(
-      liveService: _client!.live,
+      liveService: service,
       reconnectPolicy: _reconnectPolicy,
     );
     // Attached exactly once per controller instance (here, not in
@@ -982,8 +1001,6 @@ class LiveSessionManager extends ChangeNotifier {
     _controller?.removeListener(_onControllerChanged);
     _controller?.dispose();
     _controller = null;
-    _client?.close();
-    _client = null;
     _clientApiKey = null;
     _wasInterrupted = false;
     _wasReconnecting = false;
@@ -1050,6 +1067,9 @@ class LiveSessionManager extends ChangeNotifier {
         nextDataProfile.webSocketConfig.coalesceFrames,
       );
       _diagnostics.setNetworkProfileLabel(nextDataProfile.label);
+      _diagnostics.setWsCompressionStatus(
+        policyLabel: nextDataProfile.webSocketConfig.compressionPolicy.label,
+      );
       unawaited(_webrtc.setDataProfile(nextDataProfile));
     }
     if (audioRoutingChanged) {

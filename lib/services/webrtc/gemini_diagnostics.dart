@@ -37,6 +37,8 @@ class GeminiDiagnostics extends ChangeNotifier {
   String? _adaptiveTierLabel;
   int? _appliedAudioBitrateBps;
   String? _networkProfileLabel;
+  String? _wsCompressionLabel;
+  String? _wsExtensionsNegotiated;
   final List<DiagnosticEvent> _recentErrors = [];
   bool _disposed = false;
 
@@ -78,6 +80,8 @@ class GeminiDiagnostics extends ChangeNotifier {
     adaptiveTierLabel: _adaptiveTierLabel,
     appliedAudioBitrateBps: _appliedAudioBitrateBps,
     networkProfileLabel: _networkProfileLabel,
+    wsCompressionLabel: _wsCompressionLabel,
+    wsExtensionsNegotiated: _wsExtensionsNegotiated,
   );
 
   void setTransportMode(LiveTransportMode mode) {
@@ -176,6 +180,21 @@ class GeminiDiagnostics extends ChangeNotifier {
     _notify();
   }
 
+  void setWsCompressionStatus({
+    required String policyLabel,
+    String? negotiatedExtensions,
+  }) {
+    final changed =
+        _wsCompressionLabel != policyLabel ||
+        (negotiatedExtensions != null &&
+            _wsExtensionsNegotiated != negotiatedExtensions);
+    _wsCompressionLabel = policyLabel;
+    if (negotiatedExtensions != null) {
+      _wsExtensionsNegotiated = negotiatedExtensions;
+    }
+    if (changed) _notify();
+  }
+
   /// Marks the active session start timestamp (used for WebSocket mode where
   /// WebRTC connection phase transitions do not fire).
   void markSessionStarted() {
@@ -269,6 +288,7 @@ class GeminiDiagnostics extends ChangeNotifier {
     _negotiatedCodec = null;
     _adaptiveTierLabel = null;
     _appliedAudioBitrateBps = null;
+    _wsExtensionsNegotiated = null;
     _notify();
   }
 

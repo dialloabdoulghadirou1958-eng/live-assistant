@@ -1,11 +1,17 @@
 import 'package:flutter/foundation.dart';
 
+import 'ws_transport_connector.dart';
+
 /// User-selectable network data efficiency profile shared across WebRTC
 /// (Opus SDP + adaptive bitrate ceiling) and WebSocket (local VAD silence
-/// gating + optional PCM frame coalescing).
+/// gating + optional PCM frame coalescing + explicit compression policy).
 enum NetworkDataProfile {
   /// Lowest data usage for constrained mobile networks (2G/3G, capped plans).
   dataSaver,
+
+  /// Ultra-aggressive data saving with documented tradeoffs (stricter VAD,
+  /// ZCR hum rejection, shorter hangover, 60 ms Opus ptime on WebRTC).
+  extremeEconomy,
 
   /// Default recommended balance: natural voice quality, low latency, and
   /// strong silence/overhead savings.
@@ -23,14 +29,18 @@ enum AdaptiveQualityTier { excellent, medium, constrained }
 extension NetworkDataProfileX on NetworkDataProfile {
   String get label => switch (this) {
     NetworkDataProfile.dataSaver => 'Économie',
+    NetworkDataProfile.extremeEconomy => 'Extrême',
     NetworkDataProfile.balanced => 'Équilibré',
     NetworkDataProfile.highQuality => 'Qualité',
   };
 
   String get description => switch (this) {
     NetworkDataProfile.dataSaver =>
-      'Débit minimal (Opus 16 kbps, paquets 40 ms, VAD strict) pour réseaux '
-          'mobiles limités.',
+      'Débit minimal (Opus 16 kbps, paquets 40 ms, VAD strict + filtre ZCR) '
+          'pour réseaux mobiles limités.',
+    NetworkDataProfile.extremeEconomy =>
+      'Économie maximale (Opus 12 kbps 60 ms, VAD très strict, hangover '
+          '550 ms). Compromis : légers risques de coupure en voix très basse.',
     NetworkDataProfile.balanced =>
       'Recommandé : voix naturelle, latence faible, DTX et filtrage du silence '
           '(Opus 24 kbps).',
@@ -41,12 +51,14 @@ extension NetworkDataProfileX on NetworkDataProfile {
 
   OpusTuningConfig get opusConfig => switch (this) {
     NetworkDataProfile.dataSaver => OpusTuningConfig.dataSaver,
+    NetworkDataProfile.extremeEconomy => OpusTuningConfig.extremeEconomy,
     NetworkDataProfile.balanced => OpusTuningConfig.balanced,
     NetworkDataProfile.highQuality => OpusTuningConfig.highQuality,
   };
 
   WebSocketAudioProfile get webSocketConfig => switch (this) {
     NetworkDataProfile.dataSaver => WebSocketAudioProfile.dataSaver,
+    NetworkDataProfile.extremeEconomy => WebSocketAudioProfile.extremeEconomy,
     NetworkDataProfile.balanced => WebSocketAudioProfile.balanced,
     NetworkDataProfile.highQuality => WebSocketAudioProfile.highQuality,
   };
@@ -133,6 +145,22 @@ class OpusTuningConfig {
     ptimeMs: 40,
   );
 
+  /// Ultra-aggressive mobile profile: minimum intelligible mono speech ceiling
+  /// (`12 kbps`), `60 ms` ptime cuts RTP/SRTP/UDP/IPv4 headers by 66.7 % vs
+  /// `20 ms`, DTX + in-band FEC active.
+  static const extremeEconomy = OpusTuningConfig(
+    maxAverageBitrateBps: 12000,
+    mediumBitrateBps: 12000,
+    minBitrateBps: 12000,
+    maxPlaybackRateHz: 16000,
+    useDtx: true,
+    useInbandFec: true,
+    stereo: false,
+    cbr: false,
+    ptimeMs: 60,
+    maxPtimeMs: 60,
+  );
+
   /// Balanced default: superwideband speech at 24 kbps, 20 ms low-latency
   /// framing, DTX + FEC enabled.
   static const balanced = OpusTuningConfig(
@@ -177,6 +205,9 @@ class WebSocketAudioProfile {
     required this.preRollFrames,
     required this.coalesceFrames,
     required this.bargeInThresholdMultiplier,
+    this.enableZeroCrossingFilter = false,
+    this.adaptivePreRoll = true,
+    this.compressionPolicy = WsCompressionPolicy.off,
   });
 
   /// Suppresses continuous transmission of pure silence frames after
@@ -204,8 +235,21 @@ class WebSocketAudioProfile {
   /// user interruptions responsive).
   final double bargeInThresholdMultiplier;
 
-  /// Constrained mobile: stricter noise gate, 200 ms framing halves JSON/WS/
-  /// TLS/TCP/IP headers.
+  /// Rejects steady low-frequency hum/rumble and sparse desk-knock pops using
+  /// single-pass zero-crossing rate and crest factor.
+  final bool enableZeroCrossingFilter;
+
+  /// Trims one pre-roll frame automatically in noisy rooms so sustained
+  /// background chatter is not needlessly flushed before speech onset.
+  final bool adaptivePreRoll;
+
+  /// Explicit RFC 7692 (`permessage-deflate`) negotiation policy. Defaults to
+  /// [WsCompressionPolicy.off] because live probes confirmed Google's
+  /// `BidiGenerateContent` frontend does not negotiate it.
+  final WsCompressionPolicy compressionPolicy;
+
+  /// Constrained mobile: stricter noise gate + ZCR hum filter, 200 ms
+  /// steady-state framing halves JSON/WS/TLS/TCP/IP headers (bypassed on onset).
   static const dataSaver = WebSocketAudioProfile(
     silenceGateEnabled: true,
     speechThresholdRms: 0.018,
@@ -213,6 +257,24 @@ class WebSocketAudioProfile {
     preRollFrames: 2,
     coalesceFrames: 2,
     bargeInThresholdMultiplier: 1.5,
+    enableZeroCrossingFilter: true,
+    adaptivePreRoll: true,
+    compressionPolicy: WsCompressionPolicy.off,
+  );
+
+  /// Extreme economy: tightest safe VAD + ZCR filter + shorter hangover +
+  /// 200 ms steady-state framing (onset & barge-in still flush immediately).
+  /// Tradeoff: very soft whispered syllables may trigger slightly later.
+  static const extremeEconomy = WebSocketAudioProfile(
+    silenceGateEnabled: true,
+    speechThresholdRms: 0.022,
+    hangoverDuration: Duration(milliseconds: 550),
+    preRollFrames: 2,
+    coalesceFrames: 2,
+    bargeInThresholdMultiplier: 1.65,
+    enableZeroCrossingFilter: true,
+    adaptivePreRoll: true,
+    compressionPolicy: WsCompressionPolicy.off,
   );
 
   /// Recommended default: balanced gate with 300 ms pre-roll, 900 ms hangover,
@@ -224,6 +286,9 @@ class WebSocketAudioProfile {
     preRollFrames: 3,
     coalesceFrames: 1,
     bargeInThresholdMultiplier: 1.35,
+    enableZeroCrossingFilter: false,
+    adaptivePreRoll: true,
+    compressionPolicy: WsCompressionPolicy.off,
   );
 
   /// Wi-Fi / maximum naturalness: gentler threshold and longer hangover while
@@ -235,6 +300,9 @@ class WebSocketAudioProfile {
     preRollFrames: 3,
     coalesceFrames: 1,
     bargeInThresholdMultiplier: 1.25,
+    enableZeroCrossingFilter: false,
+    adaptivePreRoll: false,
+    compressionPolicy: WsCompressionPolicy.off,
   );
 }
 

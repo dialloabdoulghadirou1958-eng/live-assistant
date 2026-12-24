@@ -4,20 +4,63 @@ import 'dart:typed_data';
 
 import 'network_profile.dart';
 
-/// Computes raw normalized RMS energy (0..1) of a 16-bit little-endian PCM
-/// buffer in a single zero-allocation pass.
-double computePcmRms(Uint8List pcm) {
-  if (pcm.length < 2) return 0;
+/// Single-pass acoustic metrics computed without heap allocations.
+class PcmFrameStats {
+  const PcmFrameStats({
+    required this.rms,
+    required this.zeroCrossingRate,
+    required this.peakAbs,
+  });
+
+  /// Normalized RMS energy (0..1).
+  final double rms;
+
+  /// Ratio of sign transitions across adjacent samples (0..1). Steady low-
+  /// frequency hum sits near 0.002–0.012; natural speech typically 0.04–0.35.
+  final double zeroCrossingRate;
+
+  /// Peak normalized sample magnitude (0..1).
+  final double peakAbs;
+
+  /// Peak-to-RMS crest factor (high on isolated clicks/desk knocks).
+  double get crestFactor => rms <= 1e-6 ? 0 : peakAbs / rms;
+}
+
+/// Computes normalized RMS, zero-crossing rate, and peak magnitude of a 16-bit
+/// little-endian PCM buffer in a single zero-allocation pass.
+PcmFrameStats computePcmStats(Uint8List pcm) {
+  if (pcm.length < 2) {
+    return const PcmFrameStats(rms: 0, zeroCrossingRate: 0, peakAbs: 0);
+  }
   final usableLength = pcm.length.isEven ? pcm.length : pcm.length - 1;
   final data = ByteData.sublistView(pcm, 0, usableLength);
   final sampleCount = usableLength ~/ 2;
   var sumSquares = 0.0;
+  var peakAbs = 0.0;
+  var zeroCrossings = 0;
+  var prevSign = 0;
   for (var i = 0; i < sampleCount; i++) {
     final sample = data.getInt16(i * 2, Endian.little) / 32768.0;
     sumSquares += sample * sample;
+    final absVal = sample < 0 ? -sample : sample;
+    if (absVal > peakAbs) peakAbs = absVal;
+    final sign = sample > 0 ? 1 : (sample < 0 ? -1 : 0);
+    if (sign != 0) {
+      if (prevSign != 0 && sign != prevSign) zeroCrossings++;
+      prevSign = sign;
+    }
   }
-  return math.sqrt(sumSquares / sampleCount);
+  final zcr = sampleCount > 1 ? zeroCrossings / (sampleCount - 1) : 0.0;
+  return PcmFrameStats(
+    rms: math.sqrt(sumSquares / sampleCount),
+    zeroCrossingRate: zcr,
+    peakAbs: peakAbs,
+  );
 }
+
+/// Computes raw normalized RMS energy (0..1) of a 16-bit little-endian PCM
+/// buffer in a single zero-allocation pass.
+double computePcmRms(Uint8List pcm) => computePcmStats(pcm).rms;
 
 /// Result of passing a mic PCM chunk through [LocalVadSilenceGate].
 class VadGateDecision {
@@ -83,6 +126,7 @@ class LocalVadSilenceGate {
   int _speechOnsets = 0;
   int _utteranceVoiceFrames = 0;
   int _endedUtterances = 0;
+  int _rejectedNoiseFrames = 0;
 
   WebSocketAudioProfile get profile => _profile;
   bool get isSpeechActive => _inSpeech;
@@ -93,6 +137,16 @@ class LocalVadSilenceGate {
   int get suppressedFrames => _suppressedFrames;
   int get speechOnsets => _speechOnsets;
   int get endedUtterances => _endedUtterances;
+  int get rejectedNoiseFrames => _rejectedNoiseFrames;
+
+  int get _effectivePreRollFrames {
+    if (!_profile.adaptivePreRoll || _profile.preRollFrames <= 1) {
+      return _profile.preRollFrames;
+    }
+    return _noiseFloorRms > 0.014
+        ? _profile.preRollFrames - 1
+        : _profile.preRollFrames;
+  }
 
   void setProfile(WebSocketAudioProfile next) {
     _profile = next;
@@ -128,7 +182,8 @@ class LocalVadSilenceGate {
     }
 
     final ts = now ?? _clock();
-    final energy = rms ?? computePcmRms(chunk);
+    final stats = rms == null ? computePcmStats(chunk) : null;
+    final energy = rms ?? stats!.rms;
 
     // Dynamic threshold respects both static floor and noisy ambient floor,
     // capped so loud background chatter cannot lock out the user permanently.
@@ -140,7 +195,22 @@ class LocalVadSilenceGate {
         ? adaptiveBase * _profile.bargeInThresholdMultiplier
         : adaptiveBase;
 
-    final voiceDetected = energy >= effectiveThreshold;
+    var voiceDetected = energy >= effectiveThreshold;
+    if (voiceDetected &&
+        _profile.enableZeroCrossingFilter &&
+        stats != null &&
+        !_inSpeech) {
+      final isLowFreqHum =
+          stats.zeroCrossingRate < 0.015 && energy < effectiveThreshold * 1.45;
+      final isIsolatedKnock =
+          stats.crestFactor > 9.0 &&
+          stats.zeroCrossingRate < 0.025 &&
+          energy < effectiveThreshold * 1.5;
+      if (isLowFreqHum || isIsolatedKnock) {
+        voiceDetected = false;
+        _rejectedNoiseFrames++;
+      }
+    }
 
     if (voiceDetected) {
       final wasSilent = !_inSpeech;
@@ -204,11 +274,14 @@ class LocalVadSilenceGate {
     _inSpeech = false;
     _hangoverUntil = null;
     _utteranceVoiceFrames = 0;
-    if (_profile.preRollFrames > 0) {
-      if (_preRoll.length >= _profile.preRollFrames) {
+    final maxPreRoll = _effectivePreRollFrames;
+    if (maxPreRoll > 0) {
+      while (_preRoll.length >= maxPreRoll) {
         _preRoll.removeFirst();
       }
       _preRoll.addLast(chunk);
+    } else {
+      _preRoll.clear();
     }
     _suppressedFrames++;
     _suppressedPcmBytes += chunk.length;
@@ -234,6 +307,7 @@ class LocalVadSilenceGate {
     _speechOnsets = 0;
     _utteranceVoiceFrames = 0;
     _endedUtterances = 0;
+    _rejectedNoiseFrames = 0;
   }
 
   /// Clears only the transient speech/pre-roll state while keeping counters.

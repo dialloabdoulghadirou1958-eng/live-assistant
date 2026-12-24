@@ -205,6 +205,8 @@ class GeminiDiagnosticsSnapshot {
     this.adaptiveTierLabel,
     this.appliedAudioBitrateBps,
     this.networkProfileLabel,
+    this.wsCompressionLabel,
+    this.wsExtensionsNegotiated,
   });
 
   final LiveTransportMode transportMode;
@@ -238,6 +240,8 @@ class GeminiDiagnosticsSnapshot {
   final String? adaptiveTierLabel;
   final int? appliedAudioBitrateBps;
   final String? networkProfileLabel;
+  final String? wsCompressionLabel;
+  final String? wsExtensionsNegotiated;
 
   static const empty = GeminiDiagnosticsSnapshot(
     transportMode: LiveTransportMode.websocket,
@@ -271,6 +275,8 @@ class GeminiDiagnosticsSnapshot {
     adaptiveTierLabel: null,
     appliedAudioBitrateBps: null,
     networkProfileLabel: null,
+    wsCompressionLabel: null,
+    wsExtensionsNegotiated: null,
   );
 }
 
