@@ -197,6 +197,14 @@ class GeminiDiagnosticsSnapshot {
     this.bandwidth = BandwidthSnapshot.empty,
     this.audioJitterMs,
     this.packetsLost,
+    this.packetsSent,
+    this.packetsReceived,
+    this.retransmittedPacketsSent,
+    this.roundTripTimeMs,
+    this.negotiatedCodec,
+    this.adaptiveTierLabel,
+    this.appliedAudioBitrateBps,
+    this.networkProfileLabel,
   });
 
   final LiveTransportMode transportMode;
@@ -222,6 +230,14 @@ class GeminiDiagnosticsSnapshot {
   final BandwidthSnapshot bandwidth;
   final int? audioJitterMs;
   final int? packetsLost;
+  final int? packetsSent;
+  final int? packetsReceived;
+  final int? retransmittedPacketsSent;
+  final int? roundTripTimeMs;
+  final String? negotiatedCodec;
+  final String? adaptiveTierLabel;
+  final int? appliedAudioBitrateBps;
+  final String? networkProfileLabel;
 
   static const empty = GeminiDiagnosticsSnapshot(
     transportMode: LiveTransportMode.websocket,
@@ -247,6 +263,14 @@ class GeminiDiagnosticsSnapshot {
     bandwidth: BandwidthSnapshot.empty,
     audioJitterMs: null,
     packetsLost: null,
+    packetsSent: null,
+    packetsReceived: null,
+    retransmittedPacketsSent: null,
+    roundTripTimeMs: null,
+    negotiatedCodec: null,
+    adaptiveTierLabel: null,
+    appliedAudioBitrateBps: null,
+    networkProfileLabel: null,
   );
 }
 

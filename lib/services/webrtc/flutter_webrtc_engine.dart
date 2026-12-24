@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
+import '../network_profile.dart';
 import '../platform_audio_route.dart';
 import '../web_audio_helper.dart';
 import 'gemini_connection_state.dart';
 import 'gemini_webrtc_engine.dart';
+import 'sdp_opus_optimizer.dart';
 
 /// Production [GeminiWebRtcEngine] backed by `flutter_webrtc` (`1.8.0`).
 ///
@@ -32,6 +34,7 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
   MediaStream? _remoteStream;
   MediaStreamTrack? _localAudioTrack;
   RTCVideoRenderer? _remoteAudioRenderer;
+  SdpAudioCodecInfo? _negotiatedCodecFromSdp;
   bool _reportedFirstRemoteAudio = false;
   bool _preferSpeaker = true;
   bool _closed = false;
@@ -45,8 +48,10 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
     required GeminiWebRtcEngineCallbacks callbacks,
     Duration iceGatheringTimeout = const Duration(seconds: 4),
     bool preferSpeaker = true,
+    OpusTuningConfig? opusConfig,
   }) async {
     _closed = false;
+    _negotiatedCodecFromSdp = null;
     _reportedFirstRemoteAudio = false;
     _preferSpeaker = preferSpeaker;
     callbacks.onConnectionPhase(WebRtcConnectionPhase.initializing);
@@ -179,13 +184,22 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
       }
     };
 
-    // Create and set local SDP offer.
+    // Create and set local SDP offer. Tune Opus parameters strictly once
+    // before setLocalDescription (only when Opus is actually offered).
     callbacks.onConnectionPhase(WebRtcConnectionPhase.creatingOffer);
-    final offer = await pc.createOffer(<String, dynamic>{
+    final rawOffer = await pc.createOffer(<String, dynamic>{
       'offerToReceiveAudio': 1,
       'offerToReceiveVideo': 0,
     });
-    await pc.setLocalDescription(offer);
+    final offerSdp = rawOffer.sdp;
+    RTCSessionDescription offerToSet = rawOffer;
+    if (opusConfig != null && offerSdp != null && offerSdp.isNotEmpty) {
+      final optimized = optimizeAudioSdp(offerSdp, opusConfig);
+      if (optimized.opusFound) {
+        offerToSet = RTCSessionDescription(optimized.sdp, rawOffer.type);
+      }
+    }
+    await pc.setLocalDescription(offerToSet);
 
     // Wait briefly for ICE candidates to be embedded in the offer because
     // `/v1beta/interactions/{id}:webrtc` uses single-shot HTTP SDP exchange.
@@ -199,7 +213,7 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
     }
 
     final localDescription = await pc.getLocalDescription();
-    final sdp = localDescription?.sdp ?? offer.sdp;
+    final sdp = localDescription?.sdp ?? offerToSet.sdp;
     if (sdp == null || sdp.trim().isEmpty) {
       throw StateError('Offre SDP locale vide.');
     }
@@ -256,6 +270,7 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
     if (_closed || pc == null) {
       throw StateError('RTCPeerConnection fermée.');
     }
+    _negotiatedCodecFromSdp = extractPreferredAudioCodec(sdpAnswer);
     final answer = RTCSessionDescription(sdpAnswer, 'answer');
     await pc.setRemoteDescription(answer);
   }
@@ -276,6 +291,34 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
     final track = _localAudioTrack;
     if (track != null) {
       track.enabled = enabled;
+    }
+  }
+
+  @override
+  Future<bool> setMaxAudioBitrate(int maxBitrateBps) async {
+    final pc = _peerConnection;
+    if (_closed || pc == null || maxBitrateBps <= 0) return false;
+    try {
+      final senders = await pc.getSenders();
+      for (final sender in senders) {
+        if (sender.track?.kind != 'audio') continue;
+        final params = sender.parameters;
+        final encodings = params.encodings;
+        if (encodings == null || encodings.isEmpty) {
+          params.encodings = [
+            RTCRtpEncoding(active: true, maxBitrate: maxBitrateBps),
+          ];
+        } else {
+          for (final encoding in encodings) {
+            encoding.maxBitrate = maxBitrateBps;
+          }
+        }
+        return await sender.setParameters(params);
+      }
+      return false;
+    } catch (e) {
+      debugPrint('WebRTC setMaxAudioBitrate failed (${e.runtimeType})');
+      return false;
     }
   }
 
@@ -303,18 +346,60 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
       final reports = await pc.getStats();
       var bytesSent = 0;
       var bytesReceived = 0;
+      int? packetsSent;
+      int? packetsReceived;
       int? packetsLost;
+      int? retransmittedPacketsSent;
       double? maxJitterMs;
+      double? roundTripTimeMs;
+      int? targetBitrateBps;
+      String? activeCodecId;
+      final codecsById = <String, Map<dynamic, dynamic>>{};
 
       for (final report in reports) {
         final values = report.values;
+        if (report.type == 'codec') {
+          codecsById[report.id] = values;
+          continue;
+        }
+        if (report.type == 'candidate-pair') {
+          final state = values['state']?.toString();
+          final nominated = values['nominated'] == true;
+          if (state == 'succeeded' || nominated) {
+            final rttSec = _asDouble(values['currentRoundTripTime']);
+            if (rttSec != null && rttSec >= 0) {
+              roundTripTimeMs = rttSec * 1000.0;
+            }
+          }
+          continue;
+        }
         final kind = values['kind'] ?? values['mediaType'];
         if (kind != 'audio') continue;
 
         if (report.type == 'outbound-rtp') {
           bytesSent += _asInt(values['bytesSent']);
+          if (values['packetsSent'] != null) {
+            packetsSent = (packetsSent ?? 0) + _asInt(values['packetsSent']);
+          }
+          if (values['retransmittedPacketsSent'] != null) {
+            retransmittedPacketsSent =
+                (retransmittedPacketsSent ?? 0) +
+                _asInt(values['retransmittedPacketsSent']);
+          }
+          final target = _asDouble(values['targetBitrate']);
+          if (target != null && target > 0) {
+            targetBitrateBps = target.round();
+          }
+          final codecId = values['codecId']?.toString();
+          if (codecId != null && codecId.isNotEmpty) {
+            activeCodecId = codecId;
+          }
         } else if (report.type == 'inbound-rtp') {
           bytesReceived += _asInt(values['bytesReceived']);
+          if (values['packetsReceived'] != null) {
+            packetsReceived =
+                (packetsReceived ?? 0) + _asInt(values['packetsReceived']);
+          }
           final lost = values['packetsLost'];
           if (lost != null) {
             packetsLost = (packetsLost ?? 0) + _asInt(lost);
@@ -326,14 +411,49 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
               maxJitterMs = ms;
             }
           }
+          if (activeCodecId == null) {
+            final codecId = values['codecId']?.toString();
+            if (codecId != null && codecId.isNotEmpty) {
+              activeCodecId = codecId;
+            }
+          }
+        } else if (report.type == 'remote-inbound-rtp' &&
+            roundTripTimeMs == null) {
+          final rttSec = _asDouble(values['roundTripTime']);
+          if (rttSec != null && rttSec >= 0) {
+            roundTripTimeMs = rttSec * 1000.0;
+          }
         }
       }
+
+      final codecMap = activeCodecId == null ? null : codecsById[activeCodecId];
+      final sdpCodec = _negotiatedCodecFromSdp;
+      final codecMimeType =
+          codecMap?['mimeType']?.toString() ??
+          (sdpCodec == null ? null : 'audio/${sdpCodec.codecName}');
+      final codecClockRate = codecMap?['clockRate'] != null
+          ? _asInt(codecMap!['clockRate'])
+          : sdpCodec?.clockRate;
+      final codecChannels = codecMap?['channels'] != null
+          ? _asInt(codecMap!['channels'])
+          : sdpCodec?.channels;
+      final codecFmtp =
+          codecMap?['sdpFmtpLine']?.toString() ?? sdpCodec?.fmtp;
 
       return WebRtcMediaStats(
         bytesSent: bytesSent,
         bytesReceived: bytesReceived,
+        packetsSent: packetsSent,
+        packetsReceived: packetsReceived,
         packetsLost: packetsLost,
+        retransmittedPacketsSent: retransmittedPacketsSent,
         jitterMs: maxJitterMs,
+        roundTripTimeMs: roundTripTimeMs,
+        codecMimeType: codecMimeType,
+        codecClockRate: codecClockRate,
+        codecChannels: codecChannels,
+        codecSdpFmtpLine: codecFmtp,
+        targetBitrateBps: targetBitrateBps,
       );
     } catch (e) {
       debugPrint('WebRTC getStats failed (${e.runtimeType})');

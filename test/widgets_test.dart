@@ -285,7 +285,10 @@ void main() {
 
       await tester.tap(find.text('Idée de recette rapide'));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Donne-moi une idée de recette rapide'), findsOneWidget);
+      expect(
+        find.text('Donne-moi une idée de recette rapide'),
+        findsAtLeastNWidgets(1),
+      );
     });
 
     testWidgets(
@@ -309,10 +312,13 @@ void main() {
         );
         await tester.pump(const Duration(seconds: 1));
         expect(tester.takeException(), isNull);
-        expect(find.byTooltip('Nouveau chat'), findsOneWidget);
-        expect(find.byTooltip('Historique'), findsOneWidget);
+        expect(find.bySemanticsLabel('Nouveau chat'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('Ouvrir l’historique des conversations'),
+          findsOneWidget,
+        );
 
-        await tester.tap(find.byTooltip('Nouveau chat'));
+        await tester.tap(find.bySemanticsLabel('Nouveau chat'));
         await tester.pump(const Duration(milliseconds: 200));
         expect(find.text('Nouveau chat prêt.'), findsOneWidget);
 

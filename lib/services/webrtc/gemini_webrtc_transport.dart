@@ -6,6 +6,7 @@ import 'package:gemini_live/gemini_live.dart' show LiveTranscriptItem;
 import 'package:http/http.dart' as http;
 
 import '../bandwidth_meter.dart';
+import '../network_profile.dart';
 import '../reconnect_policy.dart';
 import 'flutter_webrtc_engine.dart';
 import 'gemini_backend_client.dart';
@@ -37,6 +38,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     GeminiWebRtcEngine Function()? engineFactory,
     http.Client? httpClient,
     JitteredReconnectPolicy? reconnectPolicy,
+    NetworkDataProfile dataProfile = NetworkDataProfile.balanced,
     this.sdpTimeout = const Duration(seconds: 20),
     this.connectionTimeout = const Duration(seconds: 20),
     this.iceGatheringTimeout = const Duration(seconds: 4),
@@ -44,7 +46,9 @@ class GeminiWebRTCTransport extends ChangeNotifier {
   }) : _engineFactory = engineFactory ?? FlutterWebRtcEngine.new,
        _httpClient = httpClient ?? http.Client(),
        _ownsHttpClient = httpClient == null,
-       _reconnectPolicy = reconnectPolicy ?? JitteredReconnectPolicy();
+       _reconnectPolicy = reconnectPolicy ?? JitteredReconnectPolicy(),
+       _dataProfile = dataProfile,
+       _abr = AdaptiveBitrateController(profile: dataProfile);
 
   final GeminiBackendClient _backend;
   final GeminiDiagnostics _diagnostics;
@@ -65,6 +69,9 @@ class GeminiWebRTCTransport extends ChangeNotifier {
   Timer? _statsTimer;
   Stopwatch? _connectClock;
   final BandwidthMeter _bandwidthMeter = BandwidthMeter(isEstimated: false);
+  final AdaptiveBitrateController _abr;
+  NetworkDataProfile _dataProfile;
+  int? _lastAppliedBitrateBps;
   bool _statsInFlight = false;
 
   int _generation = 0;
@@ -85,8 +92,29 @@ class GeminiWebRTCTransport extends ChangeNotifier {
   int get reconnectAttempt => _reconnectAttempt;
   int get maxReconnectAttempts => _reconnectPolicy.maxAttempts;
   bool get speakerphoneOn => _speakerphoneOn;
+  NetworkDataProfile get dataProfile => _dataProfile;
+  AdaptiveQualityTier get adaptiveTier => _abr.currentTier;
   List<LiveTranscriptItem> get transcripts => List.unmodifiable(_transcripts);
   GeminiSessionBootstrap? get bootstrap => _bootstrap;
+
+  /// Updates the active network data efficiency profile. If a WebRTC call is
+  /// currently open, updates the sender's `maxBitrate` ceiling immediately
+  /// without renegotiating SDP.
+  Future<void> setDataProfile(NetworkDataProfile profile) async {
+    _dataProfile = profile;
+    _abr.setProfile(profile);
+    _diagnostics.setNetworkProfileLabel(profile.label);
+    final engine = _engine;
+    if (_isConnected && engine != null) {
+      final targetBps = _abr.currentBitrateBps;
+      if (targetBps != _lastAppliedBitrateBps) {
+        final applied = await engine.setMaxAudioBitrate(targetBps);
+        if (applied) {
+          _lastAppliedBitrateBps = targetBps;
+        }
+      }
+    }
+  }
 
   /// Full WebRTC connection sequence. Returns `null` on success or a
   /// sanitized, user-facing error message.
@@ -103,7 +131,10 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     _activeModelText = '';
     _activeUserText = '';
     _bandwidthMeter.reset();
+    _abr.reset();
+    _lastAppliedBitrateBps = null;
     _diagnostics.resetSessionMetrics();
+    _diagnostics.setNetworkProfileLabel(_dataProfile.label);
     _diagnostics.setTransportMode(LiveTransportMode.webrtc);
 
     return _openOnce(gen: gen, request: request, reuseBootstrap: false);
@@ -192,6 +223,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
         callbacks: callbacks,
         iceGatheringTimeout: iceGatheringTimeout,
         preferSpeaker: _speakerphoneOn,
+        opusConfig: _dataProfile.opusConfig,
       );
       if (!_isCurrent(gen)) {
         await engine.close();
@@ -232,6 +264,10 @@ class GeminiWebRTCTransport extends ChangeNotifier {
         WebRtcConnectionPhase.connected,
         connectMs: connectSw.elapsedMilliseconds,
       );
+      final initialBitrate = _abr.currentBitrateBps;
+      if (await engine.setMaxAudioBitrate(initialBitrate)) {
+        _lastAppliedBitrateBps = initialBitrate;
+      }
       _startStatsPolling(gen);
       await engine.setSpeakerphoneOn(_speakerphoneOn);
       // Settle re-apply defeats late AudioSwitch / AVAudioSession overrides.
@@ -396,6 +432,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
 
   void _handleDataChannelMessage(int gen, String raw) {
     if (!_isCurrent(gen)) return;
+    _bandwidthMeter.recordControlReceived(utf8.encode(raw).length);
     Map<String, dynamic> event;
     try {
       final decoded = jsonDecode(raw);
@@ -615,6 +652,21 @@ class GeminiWebRTCTransport extends ChangeNotifier {
       if (stats == null || !_isCurrent(gen) || _isClosing || !_isConnected) {
         return;
       }
+      final decision = _abr.evaluate(
+        packetsLost: stats.packetsLost,
+        packetsReceived: stats.packetsReceived,
+        jitterMs: stats.jitterMs,
+        roundTripTimeMs: stats.roundTripTimeMs,
+      );
+      if (decision.changed ||
+          _lastAppliedBitrateBps != decision.targetBitrateBps) {
+        final applied = await engine.setMaxAudioBitrate(
+          decision.targetBitrateBps,
+        );
+        if (applied) {
+          _lastAppliedBitrateBps = decision.targetBitrateBps;
+        }
+      }
       final bw = _bandwidthMeter.updateFromCumulative(
         bytesSent: stats.bytesSent,
         bytesReceived: stats.bytesReceived,
@@ -623,6 +675,14 @@ class GeminiWebRTCTransport extends ChangeNotifier {
         bw,
         audioJitterMs: stats.jitterMs?.round(),
         packetsLost: stats.packetsLost,
+        packetsSent: stats.packetsSent,
+        packetsReceived: stats.packetsReceived,
+        retransmittedPacketsSent: stats.retransmittedPacketsSent,
+        roundTripTimeMs: stats.roundTripTimeMs?.round(),
+        negotiatedCodec: stats.formattedCodec,
+        adaptiveTierLabel: decision.tier.label,
+        appliedAudioBitrateBps:
+            _lastAppliedBitrateBps ?? stats.targetBitrateBps,
       );
     } finally {
       _statsInFlight = false;
@@ -662,6 +722,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
       return false;
     }
     final payload = jsonEncode({'event_type': 'input.text', 'text': trimmed});
+    _bandwidthMeter.recordControlSent(utf8.encode(payload).length);
     await engine.sendEvent(payload);
     _upsertTranscript(role: 'user', text: trimmed);
     return true;

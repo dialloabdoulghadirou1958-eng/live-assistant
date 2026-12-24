@@ -6,6 +6,7 @@ import 'package:jumia/models/conversation_record.dart';
 import 'package:jumia/models/transcript_entry.dart';
 import 'package:jumia/services/conversation_history_store.dart';
 import 'package:jumia/services/live_session_manager.dart';
+import 'package:jumia/services/network_profile.dart';
 import 'package:jumia/services/user_settings.dart';
 import 'package:jumia/services/webrtc/gemini_connection_state.dart';
 import 'package:jumia/services/webrtc/gemini_diagnostics.dart';
@@ -25,6 +26,7 @@ class _StubWebRtcEngine implements GeminiWebRtcEngine {
     required GeminiWebRtcEngineCallbacks callbacks,
     Duration iceGatheringTimeout = const Duration(seconds: 4),
     bool preferSpeaker = true,
+    OpusTuningConfig? opusConfig,
   }) async {
     this.callbacks = callbacks;
     return 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\n';
@@ -42,6 +44,9 @@ class _StubWebRtcEngine implements GeminiWebRtcEngine {
 
   @override
   Future<void> setMicrophoneEnabled(bool enabled) async {}
+
+  @override
+  Future<bool> setMaxAudioBitrate(int maxBitrateBps) async => false;
 
   @override
   Future<void> setSpeakerphoneOn(bool enabled) async {}

@@ -29,6 +29,14 @@ class GeminiDiagnostics extends ChangeNotifier {
   BandwidthSnapshot _bandwidth = BandwidthSnapshot.empty;
   int? _audioJitterMs;
   int? _packetsLost;
+  int? _packetsSent;
+  int? _packetsReceived;
+  int? _retransmittedPacketsSent;
+  int? _roundTripTimeMs;
+  String? _negotiatedCodec;
+  String? _adaptiveTierLabel;
+  int? _appliedAudioBitrateBps;
+  String? _networkProfileLabel;
   final List<DiagnosticEvent> _recentErrors = [];
   bool _disposed = false;
 
@@ -62,6 +70,14 @@ class GeminiDiagnostics extends ChangeNotifier {
     bandwidth: _bandwidth,
     audioJitterMs: _audioJitterMs,
     packetsLost: _packetsLost,
+    packetsSent: _packetsSent,
+    packetsReceived: _packetsReceived,
+    retransmittedPacketsSent: _retransmittedPacketsSent,
+    roundTripTimeMs: _roundTripTimeMs,
+    negotiatedCodec: _negotiatedCodec,
+    adaptiveTierLabel: _adaptiveTierLabel,
+    appliedAudioBitrateBps: _appliedAudioBitrateBps,
+    networkProfileLabel: _networkProfileLabel,
   );
 
   void setTransportMode(LiveTransportMode mode) {
@@ -154,19 +170,61 @@ class GeminiDiagnostics extends ChangeNotifier {
     _notify();
   }
 
+  void setNetworkProfileLabel(String label) {
+    if (_networkProfileLabel == label) return;
+    _networkProfileLabel = label;
+    _notify();
+  }
+
+  /// Marks the active session start timestamp (used for WebSocket mode where
+  /// WebRTC connection phase transitions do not fire).
+  void markSessionStarted() {
+    if (_sessionStartedAt != null) return;
+    _sessionStartedAt = DateTime.now();
+    _notify();
+  }
+
+  /// Clears the active session start timestamp when a session ends cleanly.
+  void markSessionEnded() {
+    if (_sessionStartedAt == null) return;
+    _sessionStartedAt = null;
+    _notify();
+  }
+
   void setBandwidth(
     BandwidthSnapshot snapshot, {
     int? audioJitterMs,
     int? packetsLost,
+    int? packetsSent,
+    int? packetsReceived,
+    int? retransmittedPacketsSent,
+    int? roundTripTimeMs,
+    String? negotiatedCodec,
+    String? adaptiveTierLabel,
+    int? appliedAudioBitrateBps,
   }) {
     final changed =
         _bandwidth != snapshot ||
         _audioJitterMs != audioJitterMs ||
-        _packetsLost != packetsLost;
+        _packetsLost != packetsLost ||
+        _packetsSent != packetsSent ||
+        _packetsReceived != packetsReceived ||
+        _retransmittedPacketsSent != retransmittedPacketsSent ||
+        _roundTripTimeMs != roundTripTimeMs ||
+        _negotiatedCodec != negotiatedCodec ||
+        _adaptiveTierLabel != adaptiveTierLabel ||
+        _appliedAudioBitrateBps != appliedAudioBitrateBps;
     if (!changed) return;
     _bandwidth = snapshot;
     _audioJitterMs = audioJitterMs;
     _packetsLost = packetsLost;
+    _packetsSent = packetsSent;
+    _packetsReceived = packetsReceived;
+    _retransmittedPacketsSent = retransmittedPacketsSent;
+    _roundTripTimeMs = roundTripTimeMs;
+    _negotiatedCodec = negotiatedCodec;
+    _adaptiveTierLabel = adaptiveTierLabel;
+    _appliedAudioBitrateBps = appliedAudioBitrateBps;
     _notify();
   }
 
@@ -204,6 +262,13 @@ class GeminiDiagnostics extends ChangeNotifier {
     _bandwidth = BandwidthSnapshot.empty;
     _audioJitterMs = null;
     _packetsLost = null;
+    _packetsSent = null;
+    _packetsReceived = null;
+    _retransmittedPacketsSent = null;
+    _roundTripTimeMs = null;
+    _negotiatedCodec = null;
+    _adaptiveTierLabel = null;
+    _appliedAudioBitrateBps = null;
     _notify();
   }
 

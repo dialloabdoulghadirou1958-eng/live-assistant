@@ -6,6 +6,7 @@ import '../app/theme.dart';
 import '../models/transcript_entry.dart' show LiveSessionUiState;
 import '../services/bandwidth_meter.dart';
 import '../services/live_session_manager.dart';
+import '../services/network_profile.dart';
 import '../services/user_settings.dart';
 import '../services/webrtc/gemini_connection_state.dart';
 import '../services/webrtc/gemini_interaction_service.dart';
@@ -300,6 +301,21 @@ class _SettingsViewState extends State<SettingsView> {
                     ),
                   ),
                 ],
+                const SizedBox(height: AppSpace.lg),
+                Text(
+                  'Profil de données réseau',
+                  style: AppText.title.copyWith(color: colors.ink),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  settings.dataProfile.description,
+                  style: AppText.bodySmall.copyWith(color: colors.inkSoft),
+                ),
+                const SizedBox(height: AppSpace.md),
+                _DataProfileSelector(
+                  profile: settings.dataProfile,
+                  onChanged: settings.setDataProfile,
+                ),
               ],
             ),
           ),
@@ -770,6 +786,132 @@ class _SettingsViewState extends State<SettingsView> {
               ],
               const HairlineDivider(),
               _DiagnosticRow('Reconnexions', reconnects, numeric: true),
+              if (diag.networkProfileLabel != null) ...[
+                const HairlineDivider(),
+                _DiagnosticRow('Profil réseau', diag.networkProfileLabel!),
+              ],
+              const HairlineDivider(),
+              Theme(
+                data: Theme.of(
+                  context,
+                ).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: EdgeInsets.zero,
+                  title: Text(
+                    'Détails réseau développeur',
+                    style: AppText.bodySmall.copyWith(
+                      color: colors.inkSoft,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  children: [
+                    const HairlineDivider(),
+                    _DiagnosticRow(
+                      diag.bandwidth.isEstimated
+                          ? 'Conso / min (est.)'
+                          : 'Consommation / min',
+                      diag.sessionDuration.inSeconds == 0 ||
+                              diag.bandwidth.totalBytes == 0
+                          ? '—'
+                          : BandwidthMeter.formatPerMinute(
+                              diag.bandwidth.bytesPerMinute(
+                                diag.sessionDuration,
+                              ),
+                            ),
+                      numeric: true,
+                    ),
+                    const HairlineDivider(),
+                    _DiagnosticRow(
+                      'Audio (↑ / ↓)',
+                      diag.bandwidth.totalAudioBytes == 0
+                          ? '—'
+                          : '${BandwidthMeter.formatTotal(diag.bandwidth.audioBytesSent)}'
+                                ' · ${BandwidthMeter.formatTotal(diag.bandwidth.audioBytesReceived)}',
+                      numeric: true,
+                    ),
+                    const HairlineDivider(),
+                    _DiagnosticRow(
+                      'Contrôle JSON (↑ / ↓)',
+                      diag.bandwidth.totalControlBytes == 0
+                          ? '—'
+                          : '${BandwidthMeter.formatTotal(diag.bandwidth.controlBytesSent)}'
+                                ' · ${BandwidthMeter.formatTotal(diag.bandwidth.controlBytesReceived)}',
+                      numeric: true,
+                    ),
+                    if (!isWebRtc) ...[
+                      const HairlineDivider(),
+                      _DiagnosticRow(
+                        'Silence économisé (est.)',
+                        diag.bandwidth.savedSilenceWireBytes == 0
+                            ? '0 o'
+                            : '${BandwidthMeter.formatTotal(diag.bandwidth.savedSilenceWireBytes)}'
+                                  ' (${diag.bandwidth.uplinkSavingsPercent.toStringAsFixed(0)} % ↑)',
+                        numeric: true,
+                      ),
+                    ],
+                    if (isWebRtc) ...[
+                      const HairlineDivider(),
+                      _DiagnosticRow(
+                        'Codec négocié',
+                        diag.negotiatedCodec ?? '—',
+                        numeric: true,
+                      ),
+                      const HairlineDivider(),
+                      _DiagnosticRow(
+                        'Palier adaptatif',
+                        diag.adaptiveTierLabel ?? '—',
+                      ),
+                      if (diag.appliedAudioBitrateBps != null) ...[
+                        const HairlineDivider(),
+                        _DiagnosticRow(
+                          'Bitrate audio max',
+                          '${(diag.appliedAudioBitrateBps! / 1000).round()} kbps',
+                          numeric: true,
+                        ),
+                      ],
+                      if (diag.packetsSent != null ||
+                          diag.packetsReceived != null) ...[
+                        const HairlineDivider(),
+                        _DiagnosticRow(
+                          'Paquets (↑ / ↓)',
+                          '${diag.packetsSent ?? 0} · ${diag.packetsReceived ?? 0}',
+                          numeric: true,
+                        ),
+                      ],
+                      if (diag.retransmittedPacketsSent != null) ...[
+                        const HairlineDivider(),
+                        _DiagnosticRow(
+                          'Retransmissions ↑',
+                          '${diag.retransmittedPacketsSent}',
+                          numeric: true,
+                        ),
+                      ],
+                      if (diag.roundTripTimeMs != null) ...[
+                        const HairlineDivider(),
+                        _DiagnosticRow(
+                          'RTT aller-retour',
+                          '${diag.roundTripTimeMs} ms',
+                          numeric: true,
+                        ),
+                      ],
+                    ],
+                    const HairlineDivider(),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: AppSpace.md,
+                      ),
+                      child: Text(
+                        BandwidthSnapshot.measurementCaveat,
+                        style: AppText.caption.copyWith(
+                          color: colors.inkMuted,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               if (diag.lastError != null) ...[
                 const HairlineDivider(),
                 Padding(
@@ -1423,6 +1565,77 @@ class _TransportSelector extends StatelessWidget {
                               color: m == mode ? colors.ink : colors.inkSoft,
                               fontSize: 12.5,
                               fontWeight: m == mode
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DataProfileSelector extends StatelessWidget {
+  const _DataProfileSelector({required this.profile, required this.onChanged});
+
+  final NetworkDataProfile profile;
+  final ValueChanged<NetworkDataProfile> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: colors.surfaceRaised,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      child: Row(
+        children: [
+          for (final p in NetworkDataProfile.values)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: p == profile,
+                label: 'Profil réseau ${p.label}',
+                excludeSemantics: true,
+                onTap: () => onChanged(p),
+                child: AnimatedContainer(
+                  duration: reduced ? Duration.zero : AppMotion.micro,
+                  curve: AppMotion.emphasized,
+                  constraints: const BoxConstraints(minHeight: 44),
+                  decoration: BoxDecoration(
+                    color: p == profile ? colors.surface : Colors.transparent,
+                    borderRadius: BorderRadius.circular(AppRadius.sm + 1),
+                    border: Border.all(
+                      color: p == profile ? colors.border : Colors.transparent,
+                    ),
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    borderRadius: BorderRadius.circular(AppRadius.sm + 1),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => onChanged(p),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Center(
+                          child: Text(
+                            p.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.label.copyWith(
+                              color: p == profile ? colors.ink : colors.inkSoft,
+                              fontSize: 12.5,
+                              fontWeight: p == profile
                                   ? FontWeight.w600
                                   : FontWeight.w500,
                             ),

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:jumia/services/audio_echo_guard.dart';
 import 'package:jumia/services/live_session_manager.dart';
+import 'package:jumia/services/network_profile.dart';
 import 'package:jumia/services/user_settings.dart';
 import 'package:jumia/services/webrtc/gemini_diagnostics.dart';
 import 'package:jumia/services/webrtc/gemini_webrtc_engine.dart';
@@ -24,6 +25,7 @@ class _TrackingWebRtcEngine implements GeminiWebRtcEngine {
     required GeminiWebRtcEngineCallbacks callbacks,
     Duration iceGatheringTimeout = const Duration(seconds: 4),
     bool preferSpeaker = true,
+    OpusTuningConfig? opusConfig,
   }) async {
     lastPreferSpeaker = preferSpeaker;
     throw StateError('stop after prepareOffer');
@@ -37,6 +39,9 @@ class _TrackingWebRtcEngine implements GeminiWebRtcEngine {
 
   @override
   Future<void> setMicrophoneEnabled(bool enabled) async {}
+
+  @override
+  Future<bool> setMaxAudioBitrate(int maxBitrateBps) async => true;
 
   @override
   Future<void> setSpeakerphoneOn(bool enabled) async {

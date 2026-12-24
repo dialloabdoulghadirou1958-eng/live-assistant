@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
+import 'network_profile.dart';
 import 'secure_store.dart';
 import 'webrtc/gemini_connection_state.dart' show LiveTransportMode;
 
@@ -23,6 +24,7 @@ class UserSettings extends ChangeNotifier {
   static const _transportModeKey = 'gemini_transport_mode';
   static const _speakerphoneKey = 'audio_speakerphone_enabled';
   static const _webBrowserSpeakerFixKey = 'audio_web_browser_speaker_fix';
+  static const _dataProfileKey = 'network_data_profile';
 
   /// Optional development-only API key supplied externally via
   /// `--dart-define=GEMINI_DEV_API_KEY=...` (never hardcoded in source).
@@ -92,6 +94,7 @@ class UserSettings extends ChangeNotifier {
   String _systemInstruction = defaultSystemInstruction;
   bool _speakerphoneEnabled = true;
   bool _webBrowserSpeakerFix = true;
+  NetworkDataProfile _dataProfile = NetworkDataProfile.balanced;
 
   String? get apiKey => _apiKey;
 
@@ -120,6 +123,7 @@ class UserSettings extends ChangeNotifier {
   String get systemInstruction => _systemInstruction;
   bool get speakerphoneEnabled => _speakerphoneEnabled;
   bool get webBrowserSpeakerFix => _webBrowserSpeakerFix;
+  NetworkDataProfile get dataProfile => _dataProfile;
 
   static const languages = <String, String>{
     'fr-FR': 'Français (France)',
@@ -166,6 +170,11 @@ class UserSettings extends ChangeNotifier {
     if (rawWebFix != null) {
       _webBrowserSpeakerFix = rawWebFix != 'false';
     }
+    final rawDataProfile = await secureStore_.read(_dataProfileKey);
+    _dataProfile = NetworkDataProfile.values.firstWhere(
+      (p) => p.name == rawDataProfile,
+      orElse: () => NetworkDataProfile.balanced,
+    );
     _loaded = true;
     notifyListeners();
   }
@@ -257,6 +266,15 @@ class UserSettings extends ChangeNotifier {
     if (_webBrowserSpeakerFix == enabled) return;
     _webBrowserSpeakerFix = enabled;
     await secureStore_.write(_webBrowserSpeakerFixKey, enabled.toString());
+    notifyListeners();
+  }
+
+  /// Persists network data efficiency profile (`dataSaver`, `balanced`,
+  /// `highQuality`) shared across WebRTC and WebSocket.
+  Future<void> setDataProfile(NetworkDataProfile profile) async {
+    if (_dataProfile == profile) return;
+    _dataProfile = profile;
+    await secureStore_.write(_dataProfileKey, profile.name);
     notifyListeners();
   }
 }

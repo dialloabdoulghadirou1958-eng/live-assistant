@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:jumia/models/transcript_entry.dart';
 import 'package:jumia/services/live_session_manager.dart';
+import 'package:jumia/services/network_profile.dart';
 import 'package:jumia/services/reconnect_policy.dart';
 import 'package:jumia/services/user_settings.dart';
 import 'package:jumia/services/webrtc/gemini_connection_state.dart';
@@ -28,6 +29,8 @@ class _FakeWebRtcEngine implements GeminiWebRtcEngine {
   bool micEnabled = true;
   bool speakerphoneOn = true;
   bool? lastPreferSpeaker;
+  OpusTuningConfig? lastOpusConfig;
+  final List<int> appliedMaxBitrates = [];
   bool closed = false;
 
   @override
@@ -36,9 +39,11 @@ class _FakeWebRtcEngine implements GeminiWebRtcEngine {
     required GeminiWebRtcEngineCallbacks callbacks,
     Duration iceGatheringTimeout = const Duration(seconds: 4),
     bool preferSpeaker = true,
+    OpusTuningConfig? opusConfig,
   }) async {
     this.callbacks = callbacks;
     lastPreferSpeaker = preferSpeaker;
+    lastOpusConfig = opusConfig;
     speakerphoneOn = preferSpeaker;
     if (failOffer) {
       callbacks.onMicTrackPhase(MediaTrackPhase.error);
@@ -70,6 +75,12 @@ class _FakeWebRtcEngine implements GeminiWebRtcEngine {
   }
 
   @override
+  Future<bool> setMaxAudioBitrate(int maxBitrateBps) async {
+    appliedMaxBitrates.add(maxBitrateBps);
+    return true;
+  }
+
+  @override
   Future<void> setSpeakerphoneOn(bool enabled) async {
     speakerphoneOn = enabled;
   }
@@ -79,8 +90,17 @@ class _FakeWebRtcEngine implements GeminiWebRtcEngine {
     return const WebRtcMediaStats(
       bytesSent: 5500,
       bytesReceived: 6500,
+      packetsSent: 120,
+      packetsReceived: 130,
       packetsLost: 0,
+      retransmittedPacketsSent: 0,
       jitterMs: 8.4,
+      roundTripTimeMs: 42.0,
+      codecMimeType: 'audio/opus',
+      codecClockRate: 48000,
+      codecChannels: 2,
+      codecSdpFmtpLine: 'minptime=10;useinbandfec=1;usedtx=1;stereo=0',
+      targetBitrateBps: 24000,
     );
   }
 

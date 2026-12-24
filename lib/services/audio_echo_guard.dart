@@ -66,6 +66,19 @@ class AudioEchoGuard {
     }
   }
 
+  /// Returns `true` when outgoing mic PCM should be suppressed (dropped on
+  /// WebSocket instead of allocating and sending zeroed Base64 frames).
+  bool shouldSuppressOutgoing({
+    required bool enabled,
+    required bool modelSpeaking,
+  }) {
+    if (!enabled) return false;
+    if (modelSpeaking) {
+      _extendHold();
+    }
+    return modelSpeaking || isGated;
+  }
+
   /// Replaces [chunk] with a zeroed PCM frame of identical byte length while
   /// gating is active and [enabled] is `true`. When [enabled] is `false`
   /// (native hardware AEC or headphones), [chunk] passes straight through for
@@ -75,14 +88,13 @@ class AudioEchoGuard {
     required bool enabled,
     required bool modelSpeaking,
   }) {
-    if (!enabled) return chunk;
-    if (modelSpeaking) {
-      _extendHold();
+    if (!shouldSuppressOutgoing(
+      enabled: enabled,
+      modelSpeaking: modelSpeaking,
+    )) {
+      return chunk;
     }
-    if (modelSpeaking || isGated) {
-      return Uint8List(chunk.length);
-    }
-    return chunk;
+    return Uint8List(chunk.length);
   }
 
   void reset() {

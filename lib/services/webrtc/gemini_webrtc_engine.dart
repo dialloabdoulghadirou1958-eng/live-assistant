@@ -1,3 +1,4 @@
+import '../network_profile.dart';
 import 'gemini_connection_state.dart';
 
 /// Callbacks surfaced by a [GeminiWebRtcEngine] implementation to
@@ -27,14 +28,46 @@ class WebRtcMediaStats {
   const WebRtcMediaStats({
     required this.bytesSent,
     required this.bytesReceived,
+    this.packetsSent,
+    this.packetsReceived,
     this.packetsLost,
+    this.retransmittedPacketsSent,
     this.jitterMs,
+    this.roundTripTimeMs,
+    this.codecMimeType,
+    this.codecClockRate,
+    this.codecChannels,
+    this.codecSdpFmtpLine,
+    this.targetBitrateBps,
   });
 
   final int bytesSent;
   final int bytesReceived;
+  final int? packetsSent;
+  final int? packetsReceived;
   final int? packetsLost;
+  final int? retransmittedPacketsSent;
   final double? jitterMs;
+  final double? roundTripTimeMs;
+  final String? codecMimeType;
+  final int? codecClockRate;
+  final int? codecChannels;
+  final String? codecSdpFmtpLine;
+  final int? targetBitrateBps;
+
+  String? get formattedCodec {
+    final mime = codecMimeType?.trim();
+    if (mime == null || mime.isEmpty) return null;
+    final shortName = mime.contains('/') ? mime.split('/').last : mime;
+    final rate = codecClockRate != null ? ' ${codecClockRate! ~/ 1000} kHz' : '';
+    final ch = codecChannels != null ? '/$codecChannels' : '';
+    final dtx =
+        codecSdpFmtpLine != null &&
+            RegExp(r'(?:^|;)\s*usedtx=1(?:;|$)').hasMatch(codecSdpFmtpLine!)
+        ? ' · DTX'
+        : '';
+    return '$shortName$rate$ch$dtx';
+  }
 }
 
 /// Abstract WebRTC engine contract wrapping native `flutter_webrtc` APIs so
@@ -44,11 +77,16 @@ abstract interface class GeminiWebRtcEngine {
   /// Initializes the peer connection, ICE configuration, local microphone
   /// track, and `"events"` DataChannel, then returns the complete SDP offer
   /// (including gathered ICE candidates up to [iceGatheringTimeout]).
+  ///
+  /// When [opusConfig] is provided, Opus SDP parameters (`usedtx`,
+  /// `maxaveragebitrate`, `useinbandfec`, `stereo=0`, optional `ptime`) are
+  /// negotiated once before `setLocalDescription` whenever Opus is offered.
   Future<String> prepareOffer({
     required List<Map<String, dynamic>> iceServers,
     required GeminiWebRtcEngineCallbacks callbacks,
     Duration iceGatheringTimeout = const Duration(seconds: 4),
     bool preferSpeaker = true,
+    OpusTuningConfig? opusConfig,
   });
 
   /// Applies the remote SDP answer returned by `/v1beta/interactions/{id}:webrtc`.
@@ -60,6 +98,11 @@ abstract interface class GeminiWebRtcEngine {
   /// Mutes or unmutes the local microphone RTP track without tearing down the
   /// peer connection.
   Future<void> setMicrophoneEnabled(bool enabled);
+
+  /// Adjusts outgoing audio `RTCRtpEncoding.maxBitrate` dynamically via
+  /// `RTCRtpSender.setParameters()` without altering SDP post-establishment.
+  /// Returns `true` when the platform accepted the update.
+  Future<bool> setMaxAudioBitrate(int maxBitrateBps);
 
   /// Switches audio output between speakerphone and earpiece (Android/iOS).
   Future<void> setSpeakerphoneOn(bool enabled);

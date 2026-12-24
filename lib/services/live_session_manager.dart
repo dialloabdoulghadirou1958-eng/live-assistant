@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:gemini_live/gemini_live.dart';
@@ -10,8 +11,10 @@ import 'bandwidth_meter.dart';
 import 'conversation_history_store.dart';
 import 'live_audio_service.dart';
 import 'live_connect_config.dart';
+import 'network_profile.dart';
 import 'reconnect_policy.dart';
 import 'user_settings.dart';
+import 'ws_audio_optimizer.dart';
 import 'webrtc/gemini_backend_client.dart';
 import 'webrtc/gemini_connection_state.dart';
 import 'webrtc/gemini_diagnostics.dart';
@@ -45,14 +48,23 @@ class LiveSessionManager extends ChangeNotifier {
        audio_ = audio,
        _reconnectPolicy = reconnectPolicy ?? JitteredReconnectPolicy(),
        _diagnostics = diagnostics ?? GeminiDiagnostics(),
+       _ownsDiagnostics = diagnostics == null,
        _history = historyStore ?? ConversationHistoryStore(),
        _ownsHistory = historyStore == null,
        _echoGuard = AudioEchoGuard(clock: clock),
+       _vadGate = LocalVadSilenceGate(
+         profile: settings.dataProfile.webSocketConfig,
+         clock: clock,
+       ),
+       _coalescer = PcmChunkCoalescer(
+         coalesceFrames: settings.dataProfile.webSocketConfig.coalesceFrames,
+       ),
        _lastSystemInstruction = settings.systemInstruction,
        _lastModel = settings.model,
        _lastTransportMode = settings.transportMode,
        _lastSpeakerphoneOn = settings.speakerphoneEnabled,
-       _lastWebBrowserSpeakerFix = settings.webBrowserSpeakerFix {
+       _lastWebBrowserSpeakerFix = settings.webBrowserSpeakerFix,
+       _lastDataProfile = settings.dataProfile {
     _backend = backendClient ?? _buildDefaultBackend(settings, _diagnostics);
     _ownsBackend = backendClient == null;
     _webrtc =
@@ -60,6 +72,7 @@ class LiveSessionManager extends ChangeNotifier {
         GeminiWebRTCTransport(
           backend: _backend,
           diagnostics: _diagnostics,
+          dataProfile: settings.dataProfile,
           reconnectPolicy: _reconnectPolicy is JitteredReconnectPolicy
               ? _reconnectPolicy
               : JitteredReconnectPolicy(),
@@ -67,9 +80,11 @@ class LiveSessionManager extends ChangeNotifier {
         );
     _ownsWebRtc = webrtcTransport == null;
     _diagnostics.setTransportMode(settings.transportMode);
+    _diagnostics.setNetworkProfileLabel(settings.dataProfile.label);
     _diagnostics.setBackendKind(_backend.backendKindLabel);
     unawaited(audio_.setSpeakerphoneOn(settings.speakerphoneEnabled));
     unawaited(_webrtc.setSpeakerphoneOn(settings.speakerphoneEnabled));
+    unawaited(_webrtc.setDataProfile(settings.dataProfile));
     _webrtc.addListener(_onWebRtcChanged);
     settings_.addListener(_onSettingsChanged);
     final initialKey = _normalizedKey(settings_.apiKey);
@@ -113,6 +128,7 @@ class LiveSessionManager extends ChangeNotifier {
   final LiveAudioService audio_;
   final GeminiLiveReconnectPolicy _reconnectPolicy;
   final GeminiDiagnostics _diagnostics;
+  final bool _ownsDiagnostics;
   final ConversationHistoryStore _history;
   final bool _ownsHistory;
   late final GeminiBackendClient _backend;
@@ -124,6 +140,8 @@ class LiveSessionManager extends ChangeNotifier {
   @visibleForTesting
   final TargetPlatform? platformOverride;
   final AudioEchoGuard _echoGuard;
+  final LocalVadSilenceGate _vadGate;
+  final PcmChunkCoalescer _coalescer;
 
   GoogleGenAI? _client;
   GeminiLiveSessionController? _controller;
@@ -133,11 +151,13 @@ class LiveSessionManager extends ChangeNotifier {
   LiveTransportMode _lastTransportMode;
   bool _lastSpeakerphoneOn;
   bool _lastWebBrowserSpeakerFix;
+  NetworkDataProfile _lastDataProfile;
   bool _activeMicVoiceProcessing = true;
   int _keyGeneration = 0;
   int _sessionGeneration = 0;
   bool _isStarting = false;
   bool _isStopping = false;
+  bool _disposed = false;
 
   LiveSessionUiState _uiState = LiveSessionUiState.disconnected;
   String? _errorMessage;
@@ -243,6 +263,13 @@ class LiveSessionManager extends ChangeNotifier {
   @visibleForTesting
   AudioEchoGuard get echoGuardForTest => _echoGuard;
 
+  /// Test seam: local adaptive VAD silence gate active on WebSocket mode.
+  @visibleForTesting
+  LocalVadSilenceGate get vadGateForTest => _vadGate;
+
+  /// Active network data efficiency profile (`dataSaver`, `balanced`, `highQuality`).
+  NetworkDataProfile get dataProfile => settings_.dataProfile;
+
   /// Chronological transcript from the active transport.
   List<LiveTranscriptItem> get transcripts =>
       settings_.transportMode == LiveTransportMode.webrtc
@@ -279,7 +306,14 @@ class LiveSessionManager extends ChangeNotifier {
     _isStopping = false;
     _wasReconnecting = false;
     _wsBandwidth.reset();
+    _vadGate.setProfile(settings_.dataProfile.webSocketConfig);
+    _vadGate.reset();
+    _coalescer.setCoalesceFrames(
+      settings_.dataProfile.webSocketConfig.coalesceFrames,
+    );
+    _coalescer.clear();
     _diagnostics.resetSessionMetrics();
+    _diagnostics.setNetworkProfileLabel(settings_.dataProfile.label);
     _diagnostics.setTransportMode(LiveTransportMode.websocket);
 
     try {
@@ -323,6 +357,7 @@ class LiveSessionManager extends ChangeNotifier {
                 }
                 _wasReconnecting = false;
                 _errorMessage = null;
+                _diagnostics.markSessionStarted();
                 if (_uiState == LiveSessionUiState.connecting ||
                     _uiState == LiveSessionUiState.error) {
                   _setUiState(LiveSessionUiState.listening);
@@ -362,6 +397,7 @@ class LiveSessionManager extends ChangeNotifier {
                 }
                 if (controller.state == LiveSessionState.disconnected &&
                     !controller.isConnected) {
+                  _diagnostics.markSessionEnded();
                   unawaited(_stopAudioQuietly());
                   _setError(
                     'La conversation s’est interrompue. Touchez le micro '
@@ -446,6 +482,7 @@ class LiveSessionManager extends ChangeNotifier {
         cancelOnError: false,
       );
 
+      _diagnostics.markSessionStarted();
       _startWsStatsPolling();
       _setUiState(LiveSessionUiState.listening);
       return null;
@@ -547,18 +584,86 @@ class LiveSessionManager extends ChangeNotifier {
         !identical(_controller, controller)) {
       return;
     }
-    final gatedChunk = _echoGuard.filterOutgoingPcm(
-      chunk,
+    // Chrome Android speaker workaround: drop echo-gated frames outright
+    // instead of allocating and transmitting zeroed Base64 PCM over WebSocket.
+    if (_echoGuard.shouldSuppressOutgoing(
       enabled: isWebAndroidSpeakerWorkaroundActive,
       modelSpeaking: controller.isModelSpeaking,
+    )) {
+      final pending = _coalescer.flush();
+      if (pending != null) {
+        _sendAudioBytes(controller, pending);
+      }
+      _wsBandwidth.recordSavedSilence(chunk.length);
+      return;
+    }
+
+    final decision = _vadGate.processChunk(
+      chunk,
+      modelSpeaking: controller.isModelSpeaking,
     );
+    if (decision.suppressedPcmBytes > 0) {
+      // Flush any trailing coalesced frame cleanly on silence transition.
+      final pending = _coalescer.flush();
+      if (pending != null) {
+        _sendAudioBytes(controller, pending);
+      }
+      if (decision.endedUtterance &&
+          controller.isConnected &&
+          !controller.isReconnecting) {
+        _sendAudioStreamEndSafely(controller);
+      }
+      _wsBandwidth.recordSavedSilence(decision.suppressedPcmBytes);
+      return;
+    }
+
+    if (decision.isOnset) {
+      // Flush pre-roll + first speech frame immediately so speech onset and
+      // barge-in never pay steady-state coalescing delay (even in Économie).
+      for (final frame in decision.chunksToSend) {
+        _sendAudioBytes(controller, frame);
+      }
+      return;
+    }
+
+    for (final frame in decision.chunksToSend) {
+      final ready = _coalescer.add(frame);
+      if (ready != null) {
+        _sendAudioBytes(controller, ready);
+      }
+    }
+  }
+
+  /// UTF-8 size of `{"realtimeInput":{"audioStreamEnd":true}}`.
+  static const int _audioStreamEndJsonBytes = 41;
+
+  void _sendAudioStreamEndSafely(GeminiLiveSessionController controller) {
+    final session = controller.session;
+    if (session == null) return;
+    try {
+      session.sendAudioStreamEnd();
+      _wsBandwidth.recordControlSent(
+        BandwidthMeter.estimateJsonWireBytes(
+          _audioStreamEndJsonBytes,
+          isOutgoing: true,
+        ),
+      );
+    } catch (e) {
+      debugPrint('audioStreamEnd failed (${e.runtimeType})');
+    }
+  }
+
+  void _sendAudioBytes(
+    GeminiLiveSessionController controller,
+    Uint8List pcmBytes,
+  ) {
     _wsBandwidth.recordSent(
       BandwidthMeter.estimateWebSocketWireBytes(
-        gatedChunk.length,
+        pcmBytes.length,
         isOutgoing: true,
       ),
     );
-    controller.sendRealtimeAudio(gatedChunk);
+    controller.sendRealtimeAudio(pcmBytes);
   }
 
   Future<void> _restartWsMicIfVoiceProcessingChanged() async {
@@ -621,7 +726,7 @@ class LiveSessionManager extends ChangeNotifier {
 
   /// Stops everything: invalidates in-flight starts, closes WebRTC (if open),
   /// stops mic and playback, then closes the WebSocket session.
-  Future<void> stop() async {
+  Future<void> stop({bool archiveHistory = true}) async {
     _sessionGeneration++;
     _isStarting = false;
     _isStopping = true;
@@ -647,8 +752,15 @@ class LiveSessionManager extends ChangeNotifier {
     _wasInterrupted = false;
     _activeMicVoiceProcessing = true;
     _echoGuard.reset();
-    await _syncCurrentConversationToHistory(flushNow: true);
-    _setUiState(LiveSessionUiState.disconnected);
+    _vadGate.clearBuffer();
+    _coalescer.clear();
+    _diagnostics.markSessionEnded();
+    if (archiveHistory) {
+      await _syncCurrentConversationToHistory(flushNow: true);
+    }
+    if (!_disposed) {
+      _setUiState(LiveSessionUiState.disconnected);
+    }
   }
 
   /// Archives the current conversation (if non-empty) into [history], stops any
@@ -660,7 +772,7 @@ class LiveSessionManager extends ChangeNotifier {
     final hadMessages = transcripts.isNotEmpty;
     await _archiveActiveConversation();
     if (isConnected || isConnecting) {
-      await stop();
+      await stop(archiveHistory: false);
     }
     _controller?.clearHistory();
     _webrtc.clearTranscripts();
@@ -742,6 +854,10 @@ class LiveSessionManager extends ChangeNotifier {
       return false;
     }
     try {
+      final utf8Len = utf8.encode(text).length + 64; // JSON turn wrapper estimate.
+      _wsBandwidth.recordControlSent(
+        BandwidthMeter.estimateJsonWireBytes(utf8Len, isOutgoing: true),
+      );
       controller.sendRealtimeText(text);
       return true;
     } catch (e) {
@@ -766,6 +882,7 @@ class LiveSessionManager extends ChangeNotifier {
     if (interruptedNow && !_wasInterrupted) {
       audio_.flushPlayback();
       _echoGuard.reset();
+      _vadGate.clearBuffer();
       _interruptionPulse.value++;
     }
     _wasInterrupted = interruptedNow;
@@ -911,8 +1028,10 @@ class LiveSessionManager extends ChangeNotifier {
     final nextModel = settings_.model;
     final nextSpeakerphone = settings_.speakerphoneEnabled;
     final nextWebFix = settings_.webBrowserSpeakerFix;
+    final nextDataProfile = settings_.dataProfile;
     final transportChanged = nextTransport != _lastTransportMode;
     final modelChanged = nextModel != _lastModel;
+    final dataProfileChanged = nextDataProfile != _lastDataProfile;
     final audioRoutingChanged =
         nextSpeakerphone != _lastSpeakerphoneOn ||
         nextWebFix != _lastWebBrowserSpeakerFix;
@@ -923,6 +1042,15 @@ class LiveSessionManager extends ChangeNotifier {
     }
     if (modelChanged) {
       _lastModel = nextModel;
+    }
+    if (dataProfileChanged) {
+      _lastDataProfile = nextDataProfile;
+      _vadGate.setProfile(nextDataProfile.webSocketConfig);
+      _coalescer.setCoalesceFrames(
+        nextDataProfile.webSocketConfig.coalesceFrames,
+      );
+      _diagnostics.setNetworkProfileLabel(nextDataProfile.label);
+      unawaited(_webrtc.setDataProfile(nextDataProfile));
     }
     if (audioRoutingChanged) {
       _lastSpeakerphoneOn = nextSpeakerphone;
@@ -959,6 +1087,10 @@ class LiveSessionManager extends ChangeNotifier {
             controller != null &&
             controller.isConnected) {
           try {
+            final utf8Len = utf8.encode(nextInstruction).length + 64;
+            _wsBandwidth.recordControlSent(
+              BandwidthMeter.estimateJsonWireBytes(utf8Len, isOutgoing: true),
+            );
             controller.sendContextUpdate(systemInstruction: nextInstruction);
           } catch (e) {
             debugPrint('Context update failed (${e.runtimeType})');
@@ -983,7 +1115,7 @@ class LiveSessionManager extends ChangeNotifier {
     } catch (_) {
       // Session already gone; teardown below is unconditional.
     }
-    if (generation != _keyGeneration) return; // superseded by a newer key
+    if (_disposed || generation != _keyGeneration) return; // superseded/disposed
     _teardownClient();
     if (key != null) _rebuildClient(key);
     _errorMessage = null;
@@ -1064,6 +1196,7 @@ class LiveSessionManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _sessionGeneration++;
     _isStarting = false;
     _isStopping = true;
@@ -1082,7 +1215,9 @@ class LiveSessionManager extends ChangeNotifier {
       _history.dispose();
     }
     _teardownClient();
-    _diagnostics.dispose();
+    if (_ownsDiagnostics) {
+      _diagnostics.dispose();
+    }
     _interruptionPulse.dispose();
     super.dispose();
   }
