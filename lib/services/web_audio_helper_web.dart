@@ -103,8 +103,9 @@ class WebAudioHelper {
   static WebMicPermissionStatus _classifyGetUserMediaError(Object error) {
     String name = '';
     try {
-      if (error is JSObject && error.hasProperty('name'.toJS).toDart) {
-        final rawName = error.getProperty<JSAny?>('name'.toJS);
+      final jsError = error as JSObject;
+      if (jsError.hasProperty('name'.toJS).toDart) {
+        final rawName = jsError.getProperty<JSAny?>('name'.toJS);
         if (rawName != null && rawName.isA<JSString>()) {
           name = (rawName as JSString).toDart;
         }
