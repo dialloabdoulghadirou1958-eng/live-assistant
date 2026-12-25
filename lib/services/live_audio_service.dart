@@ -33,6 +33,9 @@ abstract class LiveAudioService {
   /// when a session is active).
   Future<void> setSpeakerphoneOn(bool enabled);
 
+  /// Optional user-facing reason when [ensureMicPermission] returned `false`.
+  String? get lastMicPermissionError;
+
   /// Checks/requests mic permission. Returns true when granted.
   Future<bool> ensureMicPermission();
 

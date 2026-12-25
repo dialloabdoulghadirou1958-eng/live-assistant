@@ -39,6 +39,7 @@ dependencies:
   flutter_soloud: ^5.5.2
   flutter_secure_storage: ^11.2.0
   flutter_webrtc: ^1.8.0
+  livekit_client: ^2.16.0
 
 dev_dependencies:
   flutter_test:

@@ -1,0 +1,18 @@
+[project]
+name = "live-assistant-gemini-agent"
+version = "0.1.0"
+description = "LiveKit Cloud voice agent for Live Assistant using official Google plugin (Gemini 4 Live & Gemini 3.8 Live exclusively)"
+requires-python = ">=3.11,<3.16"
+dependencies = [
+    "livekit-agents[google]~=1.9.7",
+    "python-dotenv>=1.0.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

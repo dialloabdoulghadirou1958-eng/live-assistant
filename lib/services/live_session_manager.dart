@@ -11,6 +11,10 @@ import 'bandwidth_meter.dart';
 import 'conversation_history_store.dart';
 import 'live_audio_service.dart';
 import 'live_connect_config.dart';
+import 'livekit/flutter_livekit_room_engine.dart';
+import 'livekit/livekit_model_catalog.dart';
+import 'livekit/livekit_room_engine.dart';
+import 'livekit/livekit_transport.dart';
 import 'network_profile.dart';
 import 'reconnect_policy.dart';
 import 'user_settings.dart';
@@ -109,6 +113,8 @@ class LiveSessionManager extends ChangeNotifier {
     GeminiLiveReconnectPolicy? reconnectPolicy,
     GeminiBackendClient? backendClient,
     GeminiWebRTCTransport? webrtcTransport,
+    LiveKitRoomEngine? livekitEngine,
+    LiveKitTransport? livekitTransport,
     GeminiDiagnostics? diagnostics,
     ConversationHistoryStore? historyStore,
     @visibleForTesting this.isWebOverride,
@@ -131,6 +137,8 @@ class LiveSessionManager extends ChangeNotifier {
        ),
        _lastSystemInstruction = settings.systemInstruction,
        _lastModel = settings.model,
+       _lastLivekitModel = settings.livekitModel,
+       _lastLivekitConfigKey = _livekitConfigSignature(settings),
        _lastTransportMode = settings.transportMode,
        _lastSpeakerphoneOn = settings.speakerphoneEnabled,
        _lastWebBrowserSpeakerFix = settings.webBrowserSpeakerFix,
@@ -149,6 +157,16 @@ class LiveSessionManager extends ChangeNotifier {
           onFatalError: _onWebRtcFatalError,
         );
     _ownsWebRtc = webrtcTransport == null;
+    _livekit =
+        livekitTransport ??
+        LiveKitTransport(
+          engine: livekitEngine ?? FlutterLiveKitRoomEngine(),
+          diagnostics: _diagnostics,
+          onFatalError: _onLiveKitFatalError,
+          onInterruption: _onLiveKitInterruption,
+          clock: clock,
+        );
+    _ownsLiveKit = livekitTransport == null;
     _diagnostics.setTransportMode(settings.transportMode);
     _diagnostics.setNetworkProfileLabel(settings.dataProfile.label);
     _diagnostics.setWsCompressionStatus(
@@ -158,7 +176,9 @@ class LiveSessionManager extends ChangeNotifier {
     unawaited(audio_.setSpeakerphoneOn(settings.speakerphoneEnabled));
     unawaited(_webrtc.setSpeakerphoneOn(settings.speakerphoneEnabled));
     unawaited(_webrtc.setDataProfile(settings.dataProfile));
+    unawaited(_livekit.setDataProfile(settings.dataProfile));
     _webrtc.addListener(_onWebRtcChanged);
+    _livekit.addListener(_onLiveKitChanged);
     settings_.addListener(_onSettingsChanged);
     final initialKey = _effectiveClientKey();
     if (initialKey != null &&
@@ -201,10 +221,11 @@ class LiveSessionManager extends ChangeNotifier {
   static const transportLabel = 'WebSocket · BidiGenerateContent';
 
   /// Human-readable label matching the currently selected transport mode.
-  String get activeTransportLabel =>
-      settings_.transportMode == LiveTransportMode.webrtc
-      ? 'WebRTC · Live Interactions (v1beta)'
-      : transportLabel;
+  String get activeTransportLabel => switch (settings_.transportMode) {
+    LiveTransportMode.livekit => 'LiveKit Cloud · Gemini Live',
+    LiveTransportMode.webrtc => 'WebRTC · Live Interactions (v1beta)',
+    LiveTransportMode.websocket => transportLabel,
+  };
 
   final UserSettings settings_;
   final LiveAudioService audio_;
@@ -217,6 +238,8 @@ class LiveSessionManager extends ChangeNotifier {
   late final bool _ownsBackend;
   late final GeminiWebRTCTransport _webrtc;
   late final bool _ownsWebRtc;
+  late final LiveKitTransport _livekit;
+  late final bool _ownsLiveKit;
   @visibleForTesting
   final bool? isWebOverride;
   @visibleForTesting
@@ -229,10 +252,16 @@ class LiveSessionManager extends ChangeNotifier {
   String? _clientApiKey;
   String _lastSystemInstruction;
   String _lastModel;
+  String _lastLivekitModel;
+  String _lastLivekitConfigKey;
   LiveTransportMode _lastTransportMode;
   bool _lastSpeakerphoneOn;
   bool _lastWebBrowserSpeakerFix;
   NetworkDataProfile _lastDataProfile;
+
+  static String _livekitConfigSignature(UserSettings s) =>
+      '${s.livekitTokenSourceMode.name}|${s.effectiveLivekitTokenEndpointUrl}|'
+      '${s.effectiveLivekitDevTokenServerId}|${s.livekitAgentName}';
   bool _activeMicVoiceProcessing = true;
   int _keyGeneration = 0;
   int _sessionGeneration = 0;
@@ -272,22 +301,33 @@ class LiveSessionManager extends ChangeNotifier {
       _uiState == LiveSessionUiState.modelSpeaking ||
       _uiState == LiveSessionUiState.reconnecting;
   bool get isConnecting => _uiState == LiveSessionUiState.connecting;
-  bool get isModelSpeaking => _controller?.isModelSpeaking ?? false;
+  bool get isModelSpeaking => switch (settings_.transportMode) {
+    LiveTransportMode.livekit => _livekit.isModelSpeaking,
+    LiveTransportMode.webrtc => false,
+    LiveTransportMode.websocket => _controller?.isModelSpeaking ?? false,
+  };
+
+  /// Current LiveKit Cloud agent state (`idle`, `initializing`, `listening`,
+  /// `thinking`, or `speaking`).
+  LiveKitAgentState get livekitAgentState => _livekit.agentState;
 
   /// Incremented on every real barge-in interruption rising edge so the
   /// acoustic visualizer can render a fast, natural damped transition ripple.
   ValueListenable<int> get interruptionPulse => _interruptionPulse;
 
-  /// Whether the controller or WebRTC transport is currently reconnecting.
-  bool get isReconnecting => settings_.transportMode == LiveTransportMode.webrtc
-      ? _webrtc.isReconnecting
-      : (_controller?.isReconnecting ?? false);
+  /// Whether the controller, WebRTC, or LiveKit transport is currently reconnecting.
+  bool get isReconnecting => switch (settings_.transportMode) {
+    LiveTransportMode.livekit => _livekit.isReconnecting,
+    LiveTransportMode.webrtc => _webrtc.isReconnecting,
+    LiveTransportMode.websocket => _controller?.isReconnecting ?? false,
+  };
 
   /// Current 1-based reconnect attempt while [isReconnecting] is true (0 idle).
-  int get reconnectAttempt =>
-      settings_.transportMode == LiveTransportMode.webrtc
-      ? _webrtc.reconnectAttempt
-      : (_controller?.reconnectAttempt ?? 0);
+  int get reconnectAttempt => switch (settings_.transportMode) {
+    LiveTransportMode.livekit => _livekit.reconnectAttempt,
+    LiveTransportMode.webrtc => _webrtc.reconnectAttempt,
+    LiveTransportMode.websocket => _controller?.reconnectAttempt ?? 0,
+  };
 
   /// Maximum automatic reconnect attempts before surfacing a terminal error.
   int get maxReconnectAttempts => _reconnectPolicy.maxAttempts;
@@ -306,7 +346,7 @@ class LiveSessionManager extends ChangeNotifier {
   GeminiConnectionMetricsTracker? get connectionMetrics =>
       _controller?.connectionMetrics;
 
-  /// Active transport mode (`webrtc` or `websocket`).
+  /// Active transport mode (`livekit`, `webrtc`, or `websocket`).
   LiveTransportMode get transportMode => settings_.transportMode;
 
   /// Observable non-sensitive diagnostics for backend + WebRTC + audio.
@@ -332,7 +372,9 @@ class LiveSessionManager extends ChangeNotifier {
   bool get useVoiceProcessing => !isWebAndroidSpeakerWorkaroundActive;
 
   /// Live model used by the next connection (user-selectable).
-  String get model => settings_.model;
+  String get model => settings_.transportMode == LiveTransportMode.livekit
+      ? settings_.livekitModel
+      : settings_.model;
 
   /// The API key the current client/controller were built with (in-memory
   /// only, never logged). `null` when no client exists. Exposed so tests
@@ -343,6 +385,10 @@ class LiveSessionManager extends ChangeNotifier {
   /// Test seam: the package controller created for the current key.
   @visibleForTesting
   GeminiLiveSessionController? get controllerForTest => _controller;
+
+  /// Test seam: the LiveKit transport instance.
+  @visibleForTesting
+  LiveKitTransport get livekitTransportForTest => _livekit;
 
   /// Test seam: outgoing PCM echo gate active during Chrome Android playback.
   @visibleForTesting
@@ -356,10 +402,11 @@ class LiveSessionManager extends ChangeNotifier {
   NetworkDataProfile get dataProfile => settings_.dataProfile;
 
   /// Chronological transcript from the active transport.
-  List<LiveTranscriptItem> get transcripts =>
-      settings_.transportMode == LiveTransportMode.webrtc
-      ? _webrtc.transcripts
-      : (_controller?.transcripts ?? const []);
+  List<LiveTranscriptItem> get transcripts => switch (settings_.transportMode) {
+    LiveTransportMode.livekit => _livekit.transcripts,
+    LiveTransportMode.webrtc => _webrtc.transcripts,
+    LiveTransportMode.websocket => _controller?.transcripts ?? const [],
+  };
 
   /// Persistent local history store of archived and active conversations.
   ConversationHistoryStore get history => _history;
@@ -375,6 +422,9 @@ class LiveSessionManager extends ChangeNotifier {
   /// handshake so the permission dialog is not racing the connection.
   Future<String?> start() async {
     if (isConnected || isConnecting || _isStarting) return null;
+    if (settings_.transportMode == LiveTransportMode.livekit) {
+      return _startLiveKit();
+    }
     if (settings_.transportMode == LiveTransportMode.webrtc) {
       return _startWebRtc();
     }
@@ -418,7 +468,9 @@ class LiveSessionManager extends ChangeNotifier {
       final micGranted = await audio_.ensureMicPermission();
       if (generation != _sessionGeneration || _isStopping) return null;
       if (!micGranted) {
-        const msg = 'Permission micro refusée. Activez-la dans les réglages.';
+        final msg =
+            audio_.lastMicPermissionError ??
+            'Permission micro refusée. Activez-la dans les réglages.';
         _setError(msg);
         _setUiState(LiveSessionUiState.error);
         return msg;
@@ -671,7 +723,9 @@ class LiveSessionManager extends ChangeNotifier {
       final micGranted = await audio_.ensureMicPermission();
       if (generation != _sessionGeneration || _isStopping) return null;
       if (!micGranted) {
-        const msg = 'Permission micro refusée. Activez-la dans les réglages.';
+        final msg =
+            audio_.lastMicPermissionError ??
+            'Permission micro refusée. Activez-la dans les réglages.';
         _diagnostics.setMicTrackPhase(MediaTrackPhase.error);
         _diagnostics.recordError('mic', msg);
         _setError(msg);
@@ -708,11 +762,149 @@ class LiveSessionManager extends ChangeNotifier {
     }
   }
 
+  Future<String?> _startLiveKit() async {
+    if (!LiveKitModelCatalog.isAllowed(settings_.livekitModel)) {
+      final msg =
+          'Modèle LiveKit non autorisé (${settings_.livekitModel}). '
+          'Choisissez exclusivement gemini-4-live ou gemini-3.8-live.';
+      _diagnostics.recordError('model', msg);
+      _setError(msg);
+      _setUiState(LiveSessionUiState.error);
+      return msg;
+    }
+
+    final generation = ++_sessionGeneration;
+    _isStarting = true;
+    _isStopping = false;
+    _wasReconnecting = false;
+    _diagnostics.setTransportMode(LiveTransportMode.livekit);
+
+    try {
+      _setError(null);
+      _setUiState(LiveSessionUiState.connecting);
+
+      // LiveKit owns microphone capture and remote audio playback exclusively.
+      // Only verify OS microphone permission here; never start `record` or
+      // initialize SoLoud so audio focus and mic hardware are never duplicated.
+      final isWeb = isWebOverride ?? kIsWeb;
+      final micGranted = await audio_.ensureMicPermission();
+      if (generation != _sessionGeneration || _isStopping) return null;
+      if (!micGranted && !isWeb) {
+        final msg =
+            audio_.lastMicPermissionError ??
+            'Permission micro refusée. Activez-la dans les réglages.';
+        _diagnostics.setMicTrackPhase(MediaTrackPhase.error);
+        _diagnostics.recordError('mic', msg);
+        _setError(msg);
+        _setUiState(LiveSessionUiState.error);
+        return msg;
+      }
+
+      var enableMic = micGranted;
+      String? webNoMicNotice;
+      if (!micGranted && isWeb) {
+        enableMic = false;
+        webNoMicNotice = _buildLiveKitWebNoMicNotice(
+          audio_.lastMicPermissionError,
+        );
+        _diagnostics.setMicTrackPhase(MediaTrackPhase.inactive);
+        _diagnostics.recordError('mic', webNoMicNotice);
+      }
+
+      await _archiveActiveConversation();
+      if (generation != _sessionGeneration || _isStopping) return null;
+
+      var error = await _livekit.connect(
+        model: settings_.livekitModel,
+        voice: settings_.voice,
+        language: settings_.language,
+        systemInstruction: settings_.systemInstruction,
+        agentName: settings_.livekitAgentName,
+        tokenSourceMode: settings_.livekitTokenSourceMode,
+        tokenEndpointUrl: settings_.effectiveLivekitTokenEndpointUrl,
+        devTokenServerId: settings_.effectiveLivekitDevTokenServerId,
+        dataProfile: settings_.dataProfile,
+        speakerphoneEnabled: settings_.speakerphoneEnabled,
+        useVoiceProcessing: useVoiceProcessing,
+        enableMicrophone: enableMic,
+      );
+      if (generation != _sessionGeneration || _isStopping) {
+        await _livekit.disconnect();
+        return null;
+      }
+      if (isWeb &&
+          enableMic &&
+          error != null &&
+          _looksLikeMicAcquisitionError(error)) {
+        enableMic = false;
+        webNoMicNotice = _buildLiveKitWebNoMicNotice(error);
+        _diagnostics.setMicTrackPhase(MediaTrackPhase.inactive);
+        _diagnostics.recordError('mic', webNoMicNotice);
+        error = await _livekit.connect(
+          model: settings_.livekitModel,
+          voice: settings_.voice,
+          language: settings_.language,
+          systemInstruction: settings_.systemInstruction,
+          agentName: settings_.livekitAgentName,
+          tokenSourceMode: settings_.livekitTokenSourceMode,
+          tokenEndpointUrl: settings_.effectiveLivekitTokenEndpointUrl,
+          devTokenServerId: settings_.effectiveLivekitDevTokenServerId,
+          dataProfile: settings_.dataProfile,
+          speakerphoneEnabled: settings_.speakerphoneEnabled,
+          useVoiceProcessing: useVoiceProcessing,
+          enableMicrophone: false,
+        );
+        if (generation != _sessionGeneration || _isStopping) {
+          await _livekit.disconnect();
+          return null;
+        }
+      }
+      if (error != null) {
+        _setError(error);
+        _setUiState(LiveSessionUiState.error);
+        return error;
+      }
+      _setUiState(LiveSessionUiState.listening);
+      if (webNoMicNotice != null) {
+        _setError(webNoMicNotice);
+      }
+      return null;
+    } finally {
+      if (generation == _sessionGeneration) {
+        _isStarting = false;
+      }
+    }
+  }
+
+  static String _buildLiveKitWebNoMicNotice(String? reason) {
+    final lower = (reason ?? '').toLowerCase();
+    if (lower.contains('aucun micro') || lower.contains('notfound')) {
+      return 'Aucun micro détecté · Mode texte + audio actif.';
+    }
+    return 'Micro bloqué dans cet environnement · Mode texte + audio actif. Ouvrez dans un nouvel onglet pour parler.';
+  }
+
+  static bool _looksLikeMicAcquisitionError(String error) {
+    final lower = error.toLowerCase();
+    return lower.contains('notallowed') ||
+        lower.contains('notfound') ||
+        lower.contains('getusermedia') ||
+        lower.contains('mediadevices') ||
+        lower.contains('permission denied') ||
+        lower.contains('permission dismissed') ||
+        lower.contains('microphone') ||
+        lower.contains('trackstart');
+  }
+
   Future<void> setSpeakerphoneOn(bool enabled) async {
     await settings_.setSpeakerphoneEnabled(enabled);
     await Future.wait([
-      audio_.setSpeakerphoneOn(enabled),
-      _webrtc.setSpeakerphoneOn(enabled),
+      if (settings_.transportMode == LiveTransportMode.livekit)
+        _livekit.setSpeakerphoneOn(enabled)
+      else ...[
+        audio_.setSpeakerphoneOn(enabled),
+        _webrtc.setSpeakerphoneOn(enabled),
+      ],
     ]);
     await _restartWsMicIfVoiceProcessingChanged();
   }
@@ -879,8 +1071,16 @@ class LiveSessionManager extends ChangeNotifier {
     _stopWsStatsPolling();
     await _incomingAudioSub?.cancel();
     _incomingAudioSub = null;
-    await audio_.stopMic();
-    await audio_.stopPlayback();
+    if (settings_.transportMode != LiveTransportMode.livekit ||
+        audio_.isRecording) {
+      await audio_.stopMic();
+      await audio_.stopPlayback();
+    }
+    try {
+      await _livekit.disconnect();
+    } catch (_) {
+      // LiveKit already closed.
+    }
     try {
       await _webrtc.disconnect();
     } catch (_) {
@@ -921,6 +1121,7 @@ class LiveSessionManager extends ChangeNotifier {
     }
     _controller?.clearHistory();
     _webrtc.clearTranscripts();
+    _livekit.clearTranscripts();
     _activeConversationId = null;
     _activeConversationCreatedAt = null;
     _diagnostics.clearErrors();
@@ -944,6 +1145,7 @@ class LiveSessionManager extends ChangeNotifier {
       if (!isConnected && !isConnecting) {
         _controller?.clearHistory();
         _webrtc.clearTranscripts();
+        _livekit.clearTranscripts();
         notifyListeners();
       }
     }
@@ -965,6 +1167,24 @@ class LiveSessionManager extends ChangeNotifier {
         'La session est coupée : lancez la conversation avant d’écrire.',
       );
       return false;
+    }
+    if (settings_.transportMode == LiveTransportMode.livekit) {
+      unawaited(
+        _livekit
+            .sendText(text)
+            .then((ok) {
+              if (!ok) {
+                _setError(
+                  'Impossible d’envoyer le message sur le flux texte LiveKit.',
+                );
+              }
+            })
+            .catchError((Object e) {
+              debugPrint('LiveKit sendText failed (${e.runtimeType})');
+              _setError('Impossible d’envoyer le message.');
+            }),
+      );
+      return true;
     }
     if (settings_.transportMode == LiveTransportMode.webrtc) {
       if (settings_.model == 'gemini-live-duplex-1') {
@@ -1186,6 +1406,57 @@ class LiveSessionManager extends ChangeNotifier {
     _lastSignature = null;
   }
 
+  void _onLiveKitChanged() {
+    if (settings_.transportMode != LiveTransportMode.livekit || _isStopping) {
+      return;
+    }
+    if (_livekit.transcripts.isNotEmpty) {
+      unawaited(_syncCurrentConversationToHistory(flushNow: false));
+    }
+    if (_livekit.isReconnecting &&
+        _uiState != LiveSessionUiState.disconnected &&
+        _uiState != LiveSessionUiState.error) {
+      _setUiState(LiveSessionUiState.reconnecting);
+      return;
+    }
+    if (_livekit.isConnected && _uiState != LiveSessionUiState.error) {
+      final mapped = switch (_livekit.agentState) {
+        LiveKitAgentState.speaking => LiveSessionUiState.modelSpeaking,
+        LiveKitAgentState.thinking => LiveSessionUiState.thinking,
+        LiveKitAgentState.listening ||
+        LiveKitAgentState.initializing ||
+        LiveKitAgentState.idle => LiveSessionUiState.listening,
+      };
+      if (_uiState != mapped) {
+        _setUiState(mapped);
+      } else {
+        notifyListeners();
+      }
+      return;
+    }
+    if (!_livekit.isConnected &&
+        !_livekit.isReconnecting &&
+        (_uiState == LiveSessionUiState.listening ||
+            _uiState == LiveSessionUiState.thinking ||
+            _uiState == LiveSessionUiState.modelSpeaking ||
+            _uiState == LiveSessionUiState.reconnecting)) {
+      _setUiState(LiveSessionUiState.disconnected);
+      return;
+    }
+    notifyListeners();
+  }
+
+  void _onLiveKitFatalError(String message) {
+    if (_isStopping) return;
+    _setError(message);
+    _setUiState(LiveSessionUiState.error);
+  }
+
+  void _onLiveKitInterruption() {
+    if (_disposed || _isStopping) return;
+    _interruptionPulse.value++;
+  }
+
   void _onWebRtcChanged() {
     if (settings_.transportMode != LiveTransportMode.webrtc || _isStopping) {
       return;
@@ -1222,11 +1493,15 @@ class LiveSessionManager extends ChangeNotifier {
   void _onSettingsChanged() {
     final nextTransport = settings_.transportMode;
     final nextModel = settings_.model;
+    final nextLivekitModel = settings_.livekitModel;
+    final nextLivekitConfig = _livekitConfigSignature(settings_);
     final nextSpeakerphone = settings_.speakerphoneEnabled;
     final nextWebFix = settings_.webBrowserSpeakerFix;
     final nextDataProfile = settings_.dataProfile;
     final transportChanged = nextTransport != _lastTransportMode;
     final modelChanged = nextModel != _lastModel;
+    final livekitModelChanged = nextLivekitModel != _lastLivekitModel;
+    final livekitConfigChanged = nextLivekitConfig != _lastLivekitConfigKey;
     final dataProfileChanged = nextDataProfile != _lastDataProfile;
     final audioRoutingChanged =
         nextSpeakerphone != _lastSpeakerphoneOn ||
@@ -1239,6 +1514,12 @@ class LiveSessionManager extends ChangeNotifier {
     if (modelChanged) {
       _lastModel = nextModel;
     }
+    if (livekitModelChanged) {
+      _lastLivekitModel = nextLivekitModel;
+    }
+    if (livekitConfigChanged) {
+      _lastLivekitConfigKey = nextLivekitConfig;
+    }
     if (dataProfileChanged) {
       _lastDataProfile = nextDataProfile;
       _vadGate.setProfile(nextDataProfile.webSocketConfig);
@@ -1250,19 +1531,27 @@ class LiveSessionManager extends ChangeNotifier {
         policyLabel: nextDataProfile.webSocketConfig.compressionPolicy.label,
       );
       unawaited(_webrtc.setDataProfile(nextDataProfile));
+      unawaited(_livekit.setDataProfile(nextDataProfile));
     }
     if (audioRoutingChanged) {
       _lastSpeakerphoneOn = nextSpeakerphone;
       _lastWebBrowserSpeakerFix = nextWebFix;
-      unawaited(audio_.setSpeakerphoneOn(nextSpeakerphone));
-      unawaited(_webrtc.setSpeakerphoneOn(nextSpeakerphone));
+      if (settings_.transportMode == LiveTransportMode.livekit) {
+        unawaited(_livekit.setSpeakerphoneOn(nextSpeakerphone));
+      } else {
+        unawaited(audio_.setSpeakerphoneOn(nextSpeakerphone));
+        unawaited(_webrtc.setSpeakerphoneOn(nextSpeakerphone));
+      }
       if (isConnected &&
           settings_.transportMode == LiveTransportMode.websocket) {
         unawaited(_restartWsMicIfVoiceProcessingChanged());
       }
     }
 
-    if (transportChanged || modelChanged) {
+    if (transportChanged ||
+        modelChanged ||
+        livekitModelChanged ||
+        livekitConfigChanged) {
       _needsFreshController = true;
       if (_uiState == LiveSessionUiState.error || _errorMessage != null) {
         _errorMessage = null;
@@ -1355,7 +1644,7 @@ class LiveSessionManager extends ChangeNotifier {
       title: ConversationRecord.deriveTitle(messages),
       createdAt: _activeConversationCreatedAt!,
       updatedAt: now,
-      model: settings_.model,
+      model: model,
       transport: settings_.transportMode.name,
       messages: List.unmodifiable(messages),
     );
@@ -1405,6 +1694,10 @@ class LiveSessionManager extends ChangeNotifier {
     _stopWsStatsPolling();
     settings_.removeListener(_onSettingsChanged);
     _webrtc.removeListener(_onWebRtcChanged);
+    _livekit.removeListener(_onLiveKitChanged);
+    if (_ownsLiveKit) {
+      _livekit.dispose();
+    }
     if (_ownsWebRtc) {
       _webrtc.dispose();
     }

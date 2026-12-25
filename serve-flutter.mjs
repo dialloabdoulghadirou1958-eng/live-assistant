@@ -4,6 +4,11 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
+import {
+  buildLiveKitTokenResponse,
+  getLiveKitEnvConfig,
+  LiveKitTokenError,
+} from './livekit_token_helper.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -207,10 +212,35 @@ async function handleApiRequest(req, res, urlObj) {
       200,
       {
         configured: Boolean(getServerApiKey()),
+        livekitConfigured: Boolean(getLiveKitEnvConfig()),
         mode: 'server',
       },
       method,
     );
+    return;
+  }
+
+  // POST /api/livekit/token — mints scoped LiveKit participant JWT + strict model dispatch.
+  if (pathname === '/api/livekit/token' && method === 'POST') {
+    let body = {};
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      const code = err.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+      sendJson(res, code, { error: 'Corps de requête invalide.' }, method);
+      return;
+    }
+
+    try {
+      const payload = buildLiveKitTokenResponse(body, getLiveKitEnvConfig());
+      sendJson(res, 200, payload, method);
+    } catch (err) {
+      if (err instanceof LiveKitTokenError) {
+        sendJson(res, err.statusCode, { error: err.message }, method);
+      } else {
+        sendJson(res, 500, { error: 'Erreur génération jeton LiveKit.' }, method);
+      }
+    }
     return;
   }
 
@@ -797,7 +827,7 @@ function startServer() {
     const method = req.method || 'GET';
     const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
-    if (urlObj.pathname.startsWith('/api/live/')) {
+    if (urlObj.pathname.startsWith('/api/live/') || urlObj.pathname === '/api/livekit/token') {
       handleApiRequest(req, res, urlObj).catch(() => {
         if (!res.headersSent) {
           sendJson(res, 500, { error: 'Erreur interne du serveur.' }, method);
@@ -881,6 +911,7 @@ function startServer() {
         'Content-Length': body.length,
         'Vary': 'Accept-Encoding',
         'X-Content-Type-Options': 'nosniff',
+        'Permissions-Policy': 'microphone=*, autoplay=*',
       };
       if (gzipped) {
         headers['Content-Encoding'] = 'gzip';

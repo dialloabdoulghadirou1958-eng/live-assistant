@@ -37,6 +37,7 @@ class AudioService implements LiveAudioService {
   StreamSubscription<Uint8List>? _micSub;
   bool _permissionConfirmed = false;
   bool _speakerphoneOn = true;
+  String? _lastMicPermissionError;
 
   AudioSource? _playbackSource;
   SoundHandle? _playbackHandle;
@@ -61,6 +62,9 @@ class AudioService implements LiveAudioService {
 
   @override
   bool get speakerphoneOn => _speakerphoneOn;
+
+  @override
+  String? get lastMicPermissionError => _lastMicPermissionError;
 
   // ---------------------------------------------------------------------
   // Audio session & routing
@@ -97,11 +101,35 @@ class AudioService implements LiveAudioService {
 
   @override
   Future<bool> ensureMicPermission() async {
+    if (kIsWeb) {
+      final status = await WebAudioHelper.requestMicPermission();
+      _permissionConfirmed = status == WebMicPermissionStatus.granted;
+      _lastMicPermissionError = _describeWebMicError(status);
+      return _permissionConfirmed;
+    }
     final recorder = _recorder ??= AudioRecorder();
     final granted = await recorder.hasPermission();
     _permissionConfirmed = granted;
+    _lastMicPermissionError = granted
+        ? null
+        : 'Permission micro refusée. Activez-la dans les réglages.';
     return granted;
   }
+
+  static String? _describeWebMicError(WebMicPermissionStatus status) =>
+      switch (status) {
+        WebMicPermissionStatus.granted => null,
+        WebMicPermissionStatus.noDeviceFound =>
+          'Aucun microphone détecté sur cet environnement. Branchez un micro ou passez en mode LiveKit (texte + audio).',
+        WebMicPermissionStatus.deviceBusy =>
+          'Microphone déjà utilisé par une autre application. Fermez-la puis réessayez.',
+        WebMicPermissionStatus.unsupported =>
+          'Navigateur incompatible ou contexte non sécurisé (HTTPS requis pour le micro).',
+        WebMicPermissionStatus.deniedByPolicyOrUser =>
+          WebAudioHelper.isEmbeddedInIframe
+              ? 'Permission micro refusée par cet aperçu intégré. Ouvrez l’application dans un nouvel onglet ou autorisez le micro dans le navigateur.'
+              : 'Permission micro refusée par le navigateur. Autorisez le microphone dans les réglages du site.',
+      };
 
   @override
   Future<String?> startMic(
@@ -113,12 +141,22 @@ class AudioService implements LiveAudioService {
     final recorder = _recorder ??= AudioRecorder();
     try {
       WebAudioHelper.preparePlayAndRecord();
-      final granted = await recorder.hasPermission(
-        request: !_permissionConfirmed,
-      );
-      _permissionConfirmed = granted;
-      if (!granted) {
-        return 'Permission micro refusée.';
+      if (kIsWeb) {
+        if (!_permissionConfirmed) {
+          final granted = await ensureMicPermission();
+          if (!granted) {
+            return _lastMicPermissionError ?? 'Permission micro refusée.';
+          }
+        }
+      } else {
+        final granted = await recorder.hasPermission(
+          request: !_permissionConfirmed,
+        );
+        _permissionConfirmed = granted;
+        if (!granted) {
+          _lastMicPermissionError = 'Permission micro refusée.';
+          return 'Permission micro refusée.';
+        }
       }
       await PlatformAudioRoute.configureVoiceRoute(
         preferSpeaker: _speakerphoneOn,

@@ -1,0 +1,5 @@
+[project]
+  subdomain = "live-assistant-lb3kx7yo"
+
+[agent]
+  id = "CA_fvdMCSAAMbN9"

@@ -5,9 +5,19 @@ import 'package:flutter/foundation.dart' show ChangeNotifier, kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
+import 'livekit/livekit_model_catalog.dart';
 import 'network_profile.dart';
 import 'secure_store.dart';
 import 'webrtc/gemini_connection_state.dart' show LiveTransportMode;
+
+/// Token provisioning mode for LiveKit Cloud sessions.
+enum LiveKitTokenSourceMode {
+  /// Production-recommended HTTPS backend token endpoint (`EndpointTokenSource`).
+  customEndpoint,
+
+  /// LiveKit Cloud Development Token Server (`DevelopmentTokenSource`) — dev/test ONLY.
+  developmentServer,
+}
 
 /// Non-sensitive user preferences (voice, language, theme, system
 /// instruction). Kept separate from the API key, which lives in
@@ -26,6 +36,27 @@ class UserSettings extends ChangeNotifier {
   static const _speakerphoneKey = 'audio_speakerphone_enabled';
   static const _webBrowserSpeakerFixKey = 'audio_web_browser_speaker_fix';
   static const _dataProfileKey = 'network_data_profile';
+  static const _livekitModelKey = 'livekit_gemini_model';
+  static const _livekitTokenModeKey = 'livekit_token_source_mode';
+  static const _livekitDevServerIdKey = 'livekit_dev_token_server_id';
+  static const _livekitEndpointUrlKey = 'livekit_token_endpoint_url';
+  static const _livekitAgentNameKey = 'livekit_agent_name';
+
+  /// Optional LiveKit HTTPS token endpoint supplied externally via
+  /// `--dart-define=LIVEKIT_TOKEN_ENDPOINT=https://.../token`.
+  static const String livekitTokenEndpointFromEnvironment =
+      String.fromEnvironment('LIVEKIT_TOKEN_ENDPOINT');
+
+  /// Optional LiveKit Development Token Server ID supplied via
+  /// `--dart-define=LIVEKIT_DEV_TOKEN_SERVER_ID=...` (dev/test only).
+  static const String livekitDevTokenServerIdFromEnvironment =
+      String.fromEnvironment('LIVEKIT_DEV_TOKEN_SERVER_ID');
+
+  /// Optional LiveKit explicit dispatch agent name supplied via
+  /// `--dart-define=LIVEKIT_AGENT_NAME=...`.
+  static const String livekitAgentNameFromEnvironment = String.fromEnvironment(
+    'LIVEKIT_AGENT_NAME',
+  );
 
   /// Optional development-only API key supplied externally via
   /// `--dart-define=GEMINI_DEV_API_KEY=...` (never hardcoded in source).
@@ -98,6 +129,14 @@ class UserSettings extends ChangeNotifier {
   NetworkDataProfile _dataProfile = NetworkDataProfile.balanced;
   bool _serverBackendConfigured = false;
   Uri? _serverBackendBaseUri;
+  String _livekitModel = LiveKitModelCatalog.defaultModel;
+  LiveKitTokenSourceMode _livekitTokenSourceMode =
+      LiveKitTokenSourceMode.customEndpoint;
+  String _livekitDevTokenServerId = '';
+  String _livekitTokenEndpointUrl = '';
+  String _livekitAgentName = LiveKitModelCatalog.defaultAgentName;
+  bool _livekitServerEndpointConfigured = false;
+  Uri? _livekitServerTokenUri;
 
   String? get apiKey => _apiKey;
 
@@ -121,10 +160,48 @@ class UserSettings extends ChangeNotifier {
   /// Same-origin backend base URI (e.g. `https://<host>/api/live`) on Web.
   Uri? get serverBackendBaseUri => _serverBackendBaseUri;
 
-  /// True when the app can start Live sessions immediately (either via the
-  /// server backend, a dart-define backend URL, or a stored personal key).
-  bool get isReady =>
-      _serverBackendConfigured || hasRemoteBackend || hasApiKey;
+  /// True when the hosting server exposes `/api/livekit/token` configured with
+  /// LiveKit credentials for web preview.
+  bool get livekitServerEndpointConfigured => _livekitServerEndpointConfigured;
+
+  /// Same-origin LiveKit token URI (`/api/livekit/token`) on Web when active.
+  Uri? get livekitServerTokenUri => _livekitServerTokenUri;
+
+  /// Effective LiveKit token endpoint URL (stored preference, dart-define, or
+  /// same-origin `/api/livekit/token` on Web).
+  String get effectiveLivekitTokenEndpointUrl {
+    final stored = _livekitTokenEndpointUrl.trim();
+    if (stored.isNotEmpty) return stored;
+    final env = livekitTokenEndpointFromEnvironment.trim();
+    if (env.isNotEmpty) return env;
+    if (_livekitServerEndpointConfigured && _livekitServerTokenUri != null) {
+      return _livekitServerTokenUri.toString();
+    }
+    return '';
+  }
+
+  /// Effective LiveKit Development Token Server ID (dev/test only).
+  String get effectiveLivekitDevTokenServerId {
+    final stored = _livekitDevTokenServerId.trim();
+    if (stored.isNotEmpty) return stored;
+    return livekitDevTokenServerIdFromEnvironment.trim();
+  }
+
+  /// True when the selected LiveKit token source has required configuration.
+  bool get hasLiveKitTokenConfiguration => switch (_livekitTokenSourceMode) {
+    LiveKitTokenSourceMode.customEndpoint =>
+      effectiveLivekitTokenEndpointUrl.isNotEmpty,
+    LiveKitTokenSourceMode.developmentServer =>
+      effectiveLivekitDevTokenServerId.isNotEmpty,
+  };
+
+  /// True when the app can start Live sessions immediately on the active transport.
+  bool get isReady => switch (_transportMode) {
+    LiveTransportMode.livekit => hasLiveKitTokenConfiguration,
+    LiveTransportMode.webrtc ||
+    LiveTransportMode.websocket =>
+      _serverBackendConfigured || hasRemoteBackend || hasApiKey,
+  };
 
   bool get hasApiKey => effectiveApiKey != null && effectiveApiKey!.isNotEmpty;
   bool get loaded => _loaded;
@@ -134,6 +211,12 @@ class UserSettings extends ChangeNotifier {
   String get language => _language;
   String get model => _model;
   LiveTransportMode get transportMode => _transportMode;
+  String get livekitModel => _livekitModel;
+  LiveKitTokenSourceMode get livekitTokenSourceMode =>
+      _livekitTokenSourceMode;
+  String get livekitDevTokenServerId => _livekitDevTokenServerId;
+  String get livekitTokenEndpointUrl => _livekitTokenEndpointUrl;
+  String get livekitAgentName => _livekitAgentName;
   ThemeMode get themeMode => _themeMode;
   String get systemInstruction => _systemInstruction;
   bool get speakerphoneEnabled => _speakerphoneEnabled;
@@ -190,6 +273,27 @@ class UserSettings extends ChangeNotifier {
       (p) => p.name == rawDataProfile,
       orElse: () => NetworkDataProfile.balanced,
     );
+    final rawLivekitModel = await secureStore_.read(_livekitModelKey);
+    _livekitModel = LiveKitModelCatalog.isAllowed(rawLivekitModel)
+        ? rawLivekitModel!.trim()
+        : LiveKitModelCatalog.defaultModel;
+    final rawTokenMode = await secureStore_.read(_livekitTokenModeKey);
+    _livekitTokenSourceMode = LiveKitTokenSourceMode.values.firstWhere(
+      (m) => m.name == rawTokenMode,
+      orElse: () => LiveKitTokenSourceMode.customEndpoint,
+    );
+    _livekitDevTokenServerId =
+        (await secureStore_.read(_livekitDevServerIdKey))?.trim() ?? '';
+    _livekitTokenEndpointUrl =
+        (await secureStore_.read(_livekitEndpointUrlKey))?.trim() ?? '';
+    final rawAgentName =
+        (await secureStore_.read(_livekitAgentNameKey))?.trim() ?? '';
+    final envAgentName = livekitAgentNameFromEnvironment.trim();
+    _livekitAgentName = rawAgentName.isNotEmpty
+        ? rawAgentName
+        : (envAgentName.isNotEmpty
+              ? envAgentName
+              : LiveKitModelCatalog.defaultAgentName);
     if (kIsWeb) {
       await _probeServerBackend();
     }
@@ -200,6 +304,11 @@ class UserSettings extends ChangeNotifier {
   Future<void> _probeServerBackend() async {
     final base = Uri.base.replace(path: '/api/live', query: '', fragment: '');
     _serverBackendBaseUri = base;
+    _livekitServerTokenUri = Uri.base.replace(
+      path: '/api/livekit/token',
+      query: '',
+      fragment: '',
+    );
     try {
       final statusUri = base.replace(path: '/api/live/status');
       final response = await http
@@ -209,11 +318,14 @@ class UserSettings extends ChangeNotifier {
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic>) {
           _serverBackendConfigured = decoded['configured'] == true;
+          _livekitServerEndpointConfigured =
+              decoded['livekitConfigured'] == true;
         }
       }
     } on Exception {
       // Static-only hosting fallback; keeps existing manual key setup screen.
       _serverBackendConfigured = false;
+      _livekitServerEndpointConfigured = false;
     }
   }
 
@@ -308,11 +420,63 @@ class UserSettings extends ChangeNotifier {
   }
 
   /// Persists network data efficiency profile (`dataSaver`, `balanced`,
-  /// `highQuality`) shared across WebRTC and WebSocket.
+  /// `highQuality`) shared across WebRTC, LiveKit, and WebSocket.
   Future<void> setDataProfile(NetworkDataProfile profile) async {
     if (_dataProfile == profile) return;
     _dataProfile = profile;
     await secureStore_.write(_dataProfileKey, profile.name);
+    notifyListeners();
+  }
+
+  /// Persists the exclusive LiveKit Gemini Live model (`gemini-4-live` or
+  /// `gemini-3.8-live`). Rejects any other model cleanly with [ArgumentError].
+  Future<void> setLivekitModel(String value) async {
+    final validated = LiveKitModelCatalog.validateOrThrow(value);
+    if (validated == _livekitModel) return;
+    _livekitModel = validated;
+    await secureStore_.write(_livekitModelKey, validated);
+    notifyListeners();
+  }
+
+  Future<void> setLivekitTokenSourceMode(LiveKitTokenSourceMode mode) async {
+    if (_livekitTokenSourceMode == mode) return;
+    _livekitTokenSourceMode = mode;
+    await secureStore_.write(_livekitTokenModeKey, mode.name);
+    notifyListeners();
+  }
+
+  Future<void> setLivekitDevTokenServerId(String value) async {
+    final trimmed = value.trim();
+    if (trimmed == _livekitDevTokenServerId) return;
+    _livekitDevTokenServerId = trimmed;
+    if (trimmed.isEmpty) {
+      await secureStore_.delete(_livekitDevServerIdKey);
+    } else {
+      await secureStore_.write(_livekitDevServerIdKey, trimmed);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setLivekitTokenEndpointUrl(String value) async {
+    final trimmed = value.trim();
+    if (trimmed == _livekitTokenEndpointUrl) return;
+    _livekitTokenEndpointUrl = trimmed;
+    if (trimmed.isEmpty) {
+      await secureStore_.delete(_livekitEndpointUrlKey);
+    } else {
+      await secureStore_.write(_livekitEndpointUrlKey, trimmed);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setLivekitAgentName(String value) async {
+    final trimmed = value.trim();
+    final next = trimmed.isEmpty
+        ? LiveKitModelCatalog.defaultAgentName
+        : trimmed;
+    if (next == _livekitAgentName) return;
+    _livekitAgentName = next;
+    await secureStore_.write(_livekitAgentNameKey, next);
     notifyListeners();
   }
 }

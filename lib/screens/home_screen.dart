@@ -1035,9 +1035,35 @@ class _FriendlyError {
     final lower = text.toLowerCase();
 
     if (lower.contains('micro') || lower.contains('permission')) {
+      if (lower.contains('mode texte')) {
+        return _FriendlyError(
+          title: 'Micro bloqué · Mode texte actif',
+          subtitle: text,
+          icon: Icons.mic_off_rounded,
+        );
+      }
+      if (lower.contains('aucun micro') || lower.contains('no device')) {
+        return _FriendlyError(
+          title: 'Aucun micro détecté',
+          subtitle: text,
+          icon: Icons.mic_off_rounded,
+        );
+      }
+      if (lower.contains('aperçu') ||
+          lower.contains('nouvel onglet') ||
+          lower.contains('iframe') ||
+          lower.contains('https') ||
+          lower.contains('autre application')) {
+        return _FriendlyError(
+          title: 'Accès au micro bloqué',
+          subtitle: text,
+          icon: Icons.mic_off_rounded,
+        );
+      }
       return const _FriendlyError(
         title: 'Accès au micro bloqué',
-        subtitle: 'Autorisez le microphone dans les réglages du navigateur ou de l’appareil.',
+        subtitle:
+            'Autorisez le microphone dans les réglages du navigateur ou de l’appareil.',
         icon: Icons.mic_off_rounded,
       );
     }
@@ -1055,12 +1081,28 @@ class _FriendlyError {
     }
     if (lower.contains('unknown parameter') ||
         lower.contains('non compatible') ||
+        lower.contains('modèle livekit') ||
+        lower.contains('non autorisé') ||
         lower.contains('utilise websocket') ||
         lower.contains('invalid_model')) {
       return const _FriendlyError(
         title: 'Configuration incompatible',
         subtitle: 'Sélectionnez un modèle compatible avec ce mode dans les paramètres.',
         icon: Icons.tune_rounded,
+        needsSettings: true,
+      );
+    }
+    if (lower.contains('livekit') ||
+        lower.contains('jeton') ||
+        lower.contains('agent') ||
+        lower.contains('development token server') ||
+        lower.contains('https')) {
+      return _FriendlyError(
+        title: 'Session LiveKit à vérifier',
+        subtitle: text.isEmpty
+            ? 'Vérifiez l’endpoint de jetons et la disponibilité de l’agent LiveKit Cloud.'
+            : text,
+        icon: Icons.settings_input_antenna_rounded,
         needsSettings: true,
       );
     }
@@ -1281,7 +1323,10 @@ class _FloatingStatusPillState extends State<_FloatingStatusPill> {
 
   void _scheduleAutoHide() {
     if (widget.isError && widget.onDismiss != null) {
-      _autoHide = Timer(const Duration(seconds: 4), () {
+      final duration = widget.message.toLowerCase().contains('mode texte')
+          ? const Duration(seconds: 7)
+          : const Duration(seconds: 4);
+      _autoHide = Timer(duration, () {
         if (mounted) widget.onDismiss?.call();
       });
     }
@@ -1341,7 +1386,7 @@ class _FloatingStatusPillState extends State<_FloatingStatusPill> {
                   Flexible(
                     child: Text(
                       widget.message,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: AppText.caption.copyWith(
                         color: colors.ink,

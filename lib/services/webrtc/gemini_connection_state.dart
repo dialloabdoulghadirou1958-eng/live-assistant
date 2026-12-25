@@ -9,6 +9,9 @@ enum LiveTransportMode {
 
   /// Existing WebSocket transport (`BidiGenerateContent`).
   websocket,
+
+  /// LiveKit Cloud WebRTC/Opus transport with official Google LiveKit Agent.
+  livekit,
 }
 
 /// Lifecycle state of the embedded local backend or remote backend adapter.

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../app/atmosphere.dart';
@@ -6,6 +8,8 @@ import '../app/theme.dart';
 import '../models/transcript_entry.dart' show LiveSessionUiState;
 import '../services/bandwidth_meter.dart';
 import '../services/live_session_manager.dart';
+import '../services/livekit/livekit_model_catalog.dart';
+import '../services/livekit/livekit_room_engine.dart' show LiveKitAgentState;
 import '../services/network_profile.dart';
 import '../services/user_settings.dart';
 import '../services/webrtc/gemini_connection_state.dart';
@@ -67,6 +71,9 @@ class SettingsView extends StatefulWidget {
 class _SettingsViewState extends State<SettingsView> {
   late final TextEditingController _keyController;
   late final TextEditingController _instructionController;
+  late final TextEditingController _livekitEndpointController;
+  late final TextEditingController _livekitDevServerController;
+  late final TextEditingController _livekitAgentNameController;
   bool _obscureKey = true;
   String? _keyFeedback;
   bool? _keyFeedbackOk;
@@ -80,12 +87,24 @@ class _SettingsViewState extends State<SettingsView> {
     _instructionController = TextEditingController(
       text: settings.systemInstruction,
     );
+    _livekitEndpointController = TextEditingController(
+      text: settings.livekitTokenEndpointUrl,
+    );
+    _livekitDevServerController = TextEditingController(
+      text: settings.livekitDevTokenServerId,
+    );
+    _livekitAgentNameController = TextEditingController(
+      text: settings.livekitAgentName,
+    );
   }
 
   @override
   void dispose() {
     _keyController.dispose();
     _instructionController.dispose();
+    _livekitEndpointController.dispose();
+    _livekitDevServerController.dispose();
+    _livekitAgentNameController.dispose();
     super.dispose();
   }
 
@@ -224,29 +243,68 @@ class _SettingsViewState extends State<SettingsView> {
   // ---------------------------------------------------------------------
 
   Widget _buildModelAndInstructionGroup(AppColors colors) {
+    final isLiveKit = settings.transportMode == LiveTransportMode.livekit;
     final modelDesc = UserSettings.knownModels[settings.model] ?? '';
+    final livekitSpec = LiveKitModelCatalog.specFor(settings.livekitModel);
     return StudioSurface(
       padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppSpace.xs),
-            child: _NavRow(
-              title: 'Modèle Gemini Live',
-              subtitle: modelDesc.isEmpty
-                  ? settings.model
-                  : '${settings.model} · $modelDesc',
-              onTap: () => _pickFromSheet<String>(
-                title: 'Choisir un modèle',
-                values: UserSettings.knownModels.keys.toList(),
-                label: (v) => v,
-                subtitle: (v) => UserSettings.knownModels[v] ?? '',
-                selected: settings.model,
-                onSelect: (v) async => settings.setModel(v),
+          if (isLiveKit) ...[
+            Padding(
+              padding: const EdgeInsets.all(AppSpace.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Modèle Gemini Live (LiveKit Cloud)',
+                    style: AppText.title.copyWith(color: colors.ink),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Sélection exclusive via le plugin Google officiel LiveKit Agents (Gemini Developer API).',
+                    style: AppText.bodySmall.copyWith(color: colors.inkSoft),
+                  ),
+                  const SizedBox(height: AppSpace.md),
+                  _LiveKitModelSelector(
+                    selectedModelId: settings.livekitModel,
+                    onChanged: (id) => unawaited(settings.setLivekitModel(id)),
+                  ),
+                  if (livekitSpec != null) ...[
+                    const SizedBox(height: AppSpace.sm),
+                    Text(
+                      '${livekitSpec.description} · '
+                      '${livekitSpec.supportsContextUpdate ? "context_update pris en charge" : "context_update non pris en charge sur Developer API"} '
+                      '(thinking_config omis).',
+                      style: AppText.caption.copyWith(
+                        color: colors.inkMuted,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-          ),
+          ] else ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpace.xs),
+              child: _NavRow(
+                title: 'Modèle Gemini Live',
+                subtitle: modelDesc.isEmpty
+                    ? settings.model
+                    : '${settings.model} · $modelDesc',
+                onTap: () => _pickFromSheet<String>(
+                  title: 'Choisir un modèle',
+                  values: UserSettings.knownModels.keys.toList(),
+                  label: (v) => v,
+                  subtitle: (v) => UserSettings.knownModels[v] ?? '',
+                  selected: settings.model,
+                  onSelect: (v) async => settings.setModel(v),
+                ),
+              ),
+            ),
+          ],
           const HairlineDivider(indent: AppSpace.lg, endIndent: AppSpace.lg),
           Padding(
             padding: const EdgeInsets.all(AppSpace.lg),
@@ -259,9 +317,14 @@ class _SettingsViewState extends State<SettingsView> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  settings.transportMode == LiveTransportMode.webrtc
-                      ? 'WebRTC natif (Live Interactions v1beta + jeton temporaire).'
-                      : 'WebSocket direct (BidiGenerateContent, repli compatible).',
+                  switch (settings.transportMode) {
+                    LiveTransportMode.livekit =>
+                      'LiveKit Cloud (WebRTC / Opus) → Agent Python officiel Google → Gemini Developer API.',
+                    LiveTransportMode.webrtc =>
+                      'WebRTC natif (Live Interactions v1beta + jeton temporaire).',
+                    LiveTransportMode.websocket =>
+                      'WebSocket direct (BidiGenerateContent, repli compatible).',
+                  },
                   style: AppText.bodySmall.copyWith(color: colors.inkSoft),
                 ),
                 const SizedBox(height: AppSpace.md),
@@ -300,6 +363,10 @@ class _SettingsViewState extends State<SettingsView> {
                       height: 1.4,
                     ),
                   ),
+                ],
+                if (isLiveKit) ...[
+                  const SizedBox(height: AppSpace.lg),
+                  _buildLiveKitConfigPanel(colors),
                 ],
                 const SizedBox(height: AppSpace.lg),
                 Text(
@@ -536,12 +603,151 @@ class _SettingsViewState extends State<SettingsView> {
   // 5. Diagnostic de session
   // ---------------------------------------------------------------------
 
+  Widget _buildLiveKitConfigPanel(AppColors colors) {
+    final isDevServer =
+        settings.livekitTokenSourceMode ==
+        LiveKitTokenSourceMode.developmentServer;
+    final hasEffectiveEndpoint =
+        settings.effectiveLivekitTokenEndpointUrl.isNotEmpty;
+
+    return Container(
+      padding: const EdgeInsets.all(AppSpace.md),
+      decoration: BoxDecoration(
+        color: colors.surfaceRaised,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: colors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Authentification LiveKit Cloud',
+            style: AppText.title.copyWith(color: colors.ink, fontSize: 15),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Aucun secret (GOOGLE_API_KEY, LIVEKIT_API_SECRET) n’est stocké dans l’app.',
+            style: AppText.caption.copyWith(color: colors.inkSoft, height: 1.4),
+          ),
+          const SizedBox(height: AppSpace.md),
+          _TokenModeSelector(
+            mode: settings.livekitTokenSourceMode,
+            onChanged: (mode) => unawaited(settings.setLivekitTokenSourceMode(mode)),
+          ),
+          const SizedBox(height: AppSpace.md),
+          if (isDevServer) ...[
+            Text(
+              'Mode test uniquement : le Development Token Server LiveKit ne doit jamais être utilisé en production.',
+              style: AppText.caption.copyWith(
+                color: colors.error,
+                fontWeight: FontWeight.w500,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: AppSpace.sm),
+            TextField(
+              controller: _livekitDevServerController,
+              autocorrect: false,
+              enableSuggestions: false,
+              textCapitalization: TextCapitalization.none,
+              scrollPadding: const EdgeInsets.only(bottom: 120),
+              style: AppText.input.copyWith(color: colors.ink, fontSize: 14),
+              cursorColor: colors.accent,
+              decoration: const InputDecoration(
+                labelText: 'ID Development Token Server',
+                hintText: 'ex. livekit-dev-sandbox-id',
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                ),
+              ),
+            ),
+          ] else ...[
+            Text(
+              settings.livekitServerEndpointConfigured &&
+                      _livekitEndpointController.text.trim().isEmpty
+                  ? 'Endpoint local /api/livekit/token détecté pour l’aperçu web.'
+                  : (hasEffectiveEndpoint
+                        ? 'Endpoint prêt : ${settings.effectiveLivekitTokenEndpointUrl}'
+                        : 'Fournissez l’URL HTTPS de votre endpoint de jetons JWT LiveKit.'),
+              style: AppText.caption.copyWith(
+                color: hasEffectiveEndpoint ? colors.success : colors.inkSoft,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: AppSpace.sm),
+            TextField(
+              controller: _livekitEndpointController,
+              autocorrect: false,
+              enableSuggestions: false,
+              keyboardType: TextInputType.url,
+              textCapitalization: TextCapitalization.none,
+              scrollPadding: const EdgeInsets.only(bottom: 120),
+              style: AppText.input.copyWith(color: colors.ink, fontSize: 14),
+              cursorColor: colors.accent,
+              decoration: const InputDecoration(
+                labelText: 'URL endpoint jeton LiveKit (HTTPS)',
+                hintText: 'https://votre-domaine.exemple/api/livekit/token',
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: AppSpace.sm),
+          TextField(
+            controller: _livekitAgentNameController,
+            autocorrect: false,
+            enableSuggestions: false,
+            textCapitalization: TextCapitalization.none,
+            scrollPadding: const EdgeInsets.only(bottom: 120),
+            style: AppText.input.copyWith(color: colors.ink, fontSize: 14),
+            cursorColor: colors.accent,
+            decoration: const InputDecoration(
+              labelText: 'Nom de l’agent LiveKit (dispatch)',
+              hintText: LiveKitModelCatalog.defaultAgentName,
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 12,
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpace.md),
+          Align(
+            alignment: Alignment.centerRight,
+            child: StudioButton(
+              onPressed: _saveLiveKitConfig,
+              label: 'Enregistrer LiveKit',
+              icon: Icons.check_rounded,
+              variant: StudioButtonVariant.secondary,
+              expand: false,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _saveLiveKitConfig() async {
+    await settings.setLivekitTokenEndpointUrl(_livekitEndpointController.text);
+    await settings.setLivekitDevTokenServerId(_livekitDevServerController.text);
+    await settings.setLivekitAgentName(_livekitAgentNameController.text);
+    _livekitAgentNameController.text = settings.livekitAgentName;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Configuration LiveKit enregistrée.')),
+    );
+  }
+
   Widget _buildDiagnosticsGroup(AppColors colors, LiveSessionManager manager) {
     return ListenableBuilder(
       listenable: Listenable.merge([manager, manager.diagnostics]),
       builder: (context, _) {
         final diag = manager.diagnosticsSnapshot;
         final isWebRtc = manager.transportMode == LiveTransportMode.webrtc;
+        final isLiveKit = manager.transportMode == LiveTransportMode.livekit;
+        final isMediaWebRtc = isWebRtc || isLiveKit;
         final metrics = manager.connectionMetrics;
         final stateLabel = manager.isReconnecting
             ? 'Reconnexion (${manager.reconnectAttempt}/${manager.maxReconnectAttempts})'
@@ -564,7 +770,9 @@ class _SettingsViewState extends State<SettingsView> {
         final interactionLabel = switch (diag.interactionStatus) {
           InteractionStatus.idle => 'Inactive',
           InteractionStatus.creating => 'Création…',
-          InteractionStatus.active => 'Active (store: false)',
+          InteractionStatus.active => isLiveKit
+              ? 'Room LiveKit active'
+              : 'Active (store: false)',
           InteractionStatus.completed => 'Terminée',
           InteractionStatus.error => 'Erreur',
         };
@@ -605,6 +813,13 @@ class _SettingsViewState extends State<SettingsView> {
           DataChannelPhase.closing => 'closing',
           DataChannelPhase.closed => 'closed',
         };
+        final lkAgentLabel = switch (manager.livekitAgentState) {
+          LiveKitAgentState.idle => 'Inactif',
+          LiveKitAgentState.initializing => 'Initialisation…',
+          LiveKitAgentState.listening => 'Écoute',
+          LiveKitAgentState.thinking => 'Réflexion',
+          LiveKitAgentState.speaking => 'Parole',
+        };
         String trackLabel(MediaTrackPhase phase) => switch (phase) {
           MediaTrackPhase.inactive => 'Inactive',
           MediaTrackPhase.requesting => 'Demande…',
@@ -619,10 +834,10 @@ class _SettingsViewState extends State<SettingsView> {
             '${(durationSec % 60).toString().padLeft(2, '0')}';
 
         final setupMs = metrics?.lastSetupLatencyMs;
-        final ttfaMs = isWebRtc
+        final ttfaMs = isMediaWebRtc
             ? diag.timeToFirstAudioMs
             : metrics?.lastTtfaMs?.round();
-        final reconnects = isWebRtc
+        final reconnects = isMediaWebRtc
             ? '${diag.reconnectCount}'
             : (metrics == null
                   ? '0 / 0'
@@ -641,6 +856,8 @@ class _SettingsViewState extends State<SettingsView> {
             children: [
               _DiagnosticRow('Transport', manager.activeTransportLabel),
               const HairlineDivider(),
+              _DiagnosticRow('Modèle actif', manager.model, numeric: true),
+              const HairlineDivider(),
               _DiagnosticRow(
                 'Sortie audio',
                 manager.isWebAndroidSpeakerWorkaroundActive
@@ -656,17 +873,29 @@ class _SettingsViewState extends State<SettingsView> {
                 'Backend',
                 '${diag.backendKindLabel} · $backendLabel',
               ),
-              if (isWebRtc) ...[
+              if (isMediaWebRtc) ...[
                 const HairlineDivider(),
-                _DiagnosticRow('Interaction', interactionLabel),
+                _DiagnosticRow(
+                  isLiveKit ? 'Session LiveKit' : 'Interaction',
+                  interactionLabel,
+                ),
+                if (isLiveKit) ...[
+                  const HairlineDivider(),
+                  _DiagnosticRow('Agent LiveKit', lkAgentLabel),
+                ],
                 const HairlineDivider(),
-                _DiagnosticRow('Jeton temporaire', tokenLabel),
+                _DiagnosticRow(
+                  isLiveKit ? 'Jeton JWT' : 'Jeton temporaire',
+                  tokenLabel,
+                ),
                 const HairlineDivider(),
                 _DiagnosticRow('WebRTC', webrtcLabel),
-                const HairlineDivider(),
-                _DiagnosticRow('ICE', iceLabel, numeric: true),
-                const HairlineDivider(),
-                _DiagnosticRow('DataChannel events', dcLabel, numeric: true),
+                if (isWebRtc) ...[
+                  const HairlineDivider(),
+                  _DiagnosticRow('ICE', iceLabel, numeric: true),
+                  const HairlineDivider(),
+                  _DiagnosticRow('DataChannel events', dcLabel, numeric: true),
+                ],
                 const HairlineDivider(),
                 _DiagnosticRow('Piste micro', trackLabel(diag.micTrackPhase)),
                 const HairlineDivider(),
@@ -768,7 +997,7 @@ class _SettingsViewState extends State<SettingsView> {
                           ' · ↓ ${BandwidthMeter.formatTotal(diag.bandwidth.totalBytesReceived)}',
                 numeric: true,
               ),
-              if (isWebRtc && diag.audioJitterMs != null) ...[
+              if (isMediaWebRtc && diag.audioJitterMs != null) ...[
                 const HairlineDivider(),
                 _DiagnosticRow(
                   'Gigue audio (jitter)',
@@ -776,7 +1005,7 @@ class _SettingsViewState extends State<SettingsView> {
                   numeric: true,
                 ),
               ],
-              if (isWebRtc && diag.packetsLost != null) ...[
+              if (isMediaWebRtc && diag.packetsLost != null) ...[
                 const HairlineDivider(),
                 _DiagnosticRow(
                   'Paquets perdus',
@@ -832,14 +1061,14 @@ class _SettingsViewState extends State<SettingsView> {
                     ),
                     const HairlineDivider(),
                     _DiagnosticRow(
-                      'Contrôle JSON (↑ / ↓)',
+                      isLiveKit ? 'Contrôle texte (↑ / ↓)' : 'Contrôle JSON (↑ / ↓)',
                       diag.bandwidth.totalControlBytes == 0
                           ? '—'
                           : '${BandwidthMeter.formatTotal(diag.bandwidth.controlBytesSent)}'
                                 ' · ${BandwidthMeter.formatTotal(diag.bandwidth.controlBytesReceived)}',
                       numeric: true,
                     ),
-                    if (!isWebRtc) ...[
+                    if (!isMediaWebRtc) ...[
                       const HairlineDivider(),
                       _DiagnosticRow(
                         'Silence économisé (est.)',
@@ -865,7 +1094,7 @@ class _SettingsViewState extends State<SettingsView> {
                         ),
                       ],
                     ],
-                    if (isWebRtc) ...[
+                    if (isMediaWebRtc) ...[
                       const HairlineDivider(),
                       _DiagnosticRow(
                         'Codec négocié',
@@ -880,7 +1109,7 @@ class _SettingsViewState extends State<SettingsView> {
                       if (diag.appliedAudioBitrateBps != null) ...[
                         const HairlineDivider(),
                         _DiagnosticRow(
-                          'Bitrate audio max',
+                          'Plafond bitrate cible',
                           '${(diag.appliedAudioBitrateBps! / 1000).round()} kbps',
                           numeric: true,
                         ),
@@ -988,12 +1217,19 @@ class _SettingsViewState extends State<SettingsView> {
           ),
           const SizedBox(height: AppSpace.md),
           Text(
-            settings.transportMode == LiveTransportMode.webrtc
-                ? 'Conversation vocale temps réel avec Google Gemini Live '
-                      '(${settings.model}) via WebRTC natif (jeton temporaire).'
-                : 'Conversation vocale temps réel directe avec Google Gemini '
-                      'Live (${settings.model}) via WebSocket, sans backend '
-                      'personnel.',
+            switch (settings.transportMode) {
+              LiveTransportMode.livekit =>
+                'Conversation vocale temps réel avec Google Gemini Live '
+                    '(${settings.livekitModel}) via LiveKit Cloud WebRTC / Opus '
+                    'et agent Python officiel Google.',
+              LiveTransportMode.webrtc =>
+                'Conversation vocale temps réel avec Google Gemini Live '
+                    '(${settings.model}) via WebRTC natif (jeton temporaire).',
+              LiveTransportMode.websocket =>
+                'Conversation vocale temps réel directe avec Google Gemini '
+                    'Live (${settings.model}) via WebSocket, sans backend '
+                    'personnel.',
+            },
             style: AppText.bodySmall.copyWith(
               color: colors.inkSoft,
               height: 1.5,
@@ -1001,7 +1237,9 @@ class _SettingsViewState extends State<SettingsView> {
           ),
           const SizedBox(height: AppSpace.sm),
           Text(
-            'Sans backend  ·  Micro direct  ·  Stockage sécurisé',
+            settings.transportMode == LiveTransportMode.livekit
+                ? 'LiveKit Cloud · Opus WebRTC · Clé Google côté agent uniquement'
+                : 'Sans backend  ·  Micro direct  ·  Stockage sécurisé',
             style: AppText.caption.copyWith(color: colors.inkMuted),
           ),
         ],
@@ -1528,6 +1766,150 @@ class _TransportSelector extends StatelessWidget {
   final LiveTransportMode mode;
   final ValueChanged<LiveTransportMode> onChanged;
 
+  Widget _buildOption(
+    BuildContext context,
+    LiveTransportMode m,
+    AppColors colors,
+    bool reduced,
+  ) {
+    final (semanticLabel, label) = switch (m) {
+      LiveTransportMode.livekit => ('Transport LiveKit Cloud', 'LiveKit Cloud'),
+      LiveTransportMode.webrtc => ('Transport WebRTC v1beta', 'WebRTC (v1beta)'),
+      LiveTransportMode.websocket => ('Transport WebSocket', 'WebSocket'),
+    };
+    final selected = m == mode;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: semanticLabel,
+      excludeSemantics: true,
+      onTap: () => onChanged(m),
+      child: AnimatedContainer(
+        duration: reduced ? Duration.zero : AppMotion.micro,
+        curve: AppMotion.emphasized,
+        constraints: const BoxConstraints(minHeight: 44),
+        decoration: BoxDecoration(
+          color: selected ? colors.surface : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadius.sm + 1),
+          border: Border.all(
+            color: selected ? colors.border : Colors.transparent,
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadius.sm + 1),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => onChanged(m),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Center(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.label.copyWith(
+                    color: selected ? colors.ink : colors.inkSoft,
+                    fontSize: 12.5,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final compact = MediaQuery.sizeOf(context).width < 460;
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: colors.surfaceRaised,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      child: compact
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildOption(
+                  context,
+                  LiveTransportMode.livekit,
+                  colors,
+                  reduced,
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildOption(
+                        context,
+                        LiveTransportMode.webrtc,
+                        colors,
+                        reduced,
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    Expanded(
+                      child: _buildOption(
+                        context,
+                        LiveTransportMode.websocket,
+                        colors,
+                        reduced,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(
+                  child: _buildOption(
+                    context,
+                    LiveTransportMode.livekit,
+                    colors,
+                    reduced,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: _buildOption(
+                    context,
+                    LiveTransportMode.webrtc,
+                    colors,
+                    reduced,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: _buildOption(
+                    context,
+                    LiveTransportMode.websocket,
+                    colors,
+                    reduced,
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+class _LiveKitModelSelector extends StatelessWidget {
+  const _LiveKitModelSelector({
+    required this.selectedModelId,
+    required this.onChanged,
+  });
+
+  final String selectedModelId;
+  final ValueChanged<String> onChanged;
+
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
@@ -1540,58 +1922,179 @@ class _TransportSelector extends StatelessWidget {
       ),
       child: Row(
         children: [
-          for (final m in LiveTransportMode.values)
+          for (var i = 0; i < LiveKitModelCatalog.models.length; i++) ...[
+            if (i > 0) const SizedBox(width: 3),
             Expanded(
-              child: Semantics(
-                button: true,
-                selected: m == mode,
-                label: m == LiveTransportMode.webrtc
-                    ? 'Transport WebRTC v1beta'
-                    : 'Transport WebSocket',
-                excludeSemantics: true,
-                onTap: () => onChanged(m),
-                child: AnimatedContainer(
-                  duration: reduced ? Duration.zero : AppMotion.micro,
-                  curve: AppMotion.emphasized,
-                  constraints: const BoxConstraints(minHeight: 48),
-                  decoration: BoxDecoration(
-                    color: m == mode ? colors.surface : Colors.transparent,
-                    borderRadius: BorderRadius.circular(AppRadius.sm + 1),
-                    border: Border.all(
-                      color: m == mode ? colors.border : Colors.transparent,
+              child: _LiveKitModelTile(
+                spec: LiveKitModelCatalog.models[i],
+                selected: LiveKitModelCatalog.models[i].id == selectedModelId,
+                reduced: reduced,
+                onTap: () => onChanged(LiveKitModelCatalog.models[i].id),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveKitModelTile extends StatelessWidget {
+  const _LiveKitModelTile({
+    required this.spec,
+    required this.selected,
+    required this.reduced,
+    required this.onTap,
+  });
+
+  final LiveKitGeminiModelSpec spec;
+  final bool selected;
+  final bool reduced;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Modèle ${spec.displayName} (${spec.id})',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: reduced ? Duration.zero : AppMotion.micro,
+        curve: AppMotion.emphasized,
+        constraints: const BoxConstraints(minHeight: 54),
+        decoration: BoxDecoration(
+          color: selected ? colors.surface : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadius.sm + 1),
+          border: Border.all(
+            color: selected ? colors.border : Colors.transparent,
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadius.sm + 1),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    spec.displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.label.copyWith(
+                      color: selected ? colors.ink : colors.inkSoft,
+                      fontSize: 12.5,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                     ),
                   ),
-                  child: Material(
-                    color: Colors.transparent,
-                    borderRadius: BorderRadius.circular(AppRadius.sm + 1),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => onChanged(m),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Center(
-                          child: Text(
-                            m == LiveTransportMode.webrtc
-                                ? 'WebRTC (v1beta)'
-                                : 'WebSocket',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppText.label.copyWith(
-                              color: m == mode ? colors.ink : colors.inkSoft,
-                              fontSize: 12.5,
-                              fontWeight: m == mode
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                      ),
+                  const SizedBox(height: 2),
+                  Text(
+                    spec.id,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.mono.copyWith(
+                      color: selected ? colors.accent : colors.inkMuted,
+                      fontSize: 11,
                     ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TokenModeSelector extends StatelessWidget {
+  const _TokenModeSelector({required this.mode, required this.onChanged});
+
+  final LiveKitTokenSourceMode mode;
+  final ValueChanged<LiveKitTokenSourceMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: colors.background,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      child: Row(
+        children: [
+          for (var i = 0; i < LiveKitTokenSourceMode.values.length; i++) ...[
+            if (i > 0) const SizedBox(width: 3),
+            Expanded(
+              child: _buildTokenOption(
+                LiveKitTokenSourceMode.values[i],
+                colors,
+                reduced,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTokenOption(
+    LiveKitTokenSourceMode value,
+    AppColors colors,
+    bool reduced,
+  ) {
+    final selected = value == mode;
+    final label = value == LiveKitTokenSourceMode.customEndpoint
+        ? 'Endpoint HTTPS (Prod)'
+        : 'Dev Token Server (Test)';
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      excludeSemantics: true,
+      onTap: () => onChanged(value),
+      child: AnimatedContainer(
+        duration: reduced ? Duration.zero : AppMotion.micro,
+        curve: AppMotion.emphasized,
+        constraints: const BoxConstraints(minHeight: 40),
+        decoration: BoxDecoration(
+          color: selected ? colors.surface : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadius.sm + 1),
+          border: Border.all(
+            color: selected ? colors.border : Colors.transparent,
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadius.sm + 1),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => onChanged(value),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Center(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.label.copyWith(
+                    color: selected ? colors.ink : colors.inkSoft,
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                   ),
                 ),
               ),
             ),
-        ],
+          ),
+        ),
       ),
     );
   }

@@ -7,6 +7,9 @@ import 'package:jumia/services/live_audio_service.dart';
 class FakeLiveAudioService implements LiveAudioService {
   bool permissionGranted = true;
 
+  @override
+  String? lastMicPermissionError;
+
   int flushCount = 0;
   int stopMicCalls = 0;
   int stopPlaybackCalls = 0;
