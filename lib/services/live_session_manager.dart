@@ -15,6 +15,7 @@ import 'network_profile.dart';
 import 'reconnect_policy.dart';
 import 'user_settings.dart';
 import 'ws_audio_optimizer.dart';
+import 'ws_protocol_sanitizer.dart';
 import 'ws_transport_connector.dart';
 import 'webrtc/gemini_backend_client.dart';
 import 'webrtc/gemini_connection_state.dart';
@@ -23,6 +24,74 @@ import 'webrtc/gemini_interaction_service.dart';
 import 'webrtc/gemini_webrtc_transport.dart';
 import 'webrtc/local_gemini_backend.dart';
 import 'webrtc/remote_gemini_backend.dart';
+
+/// Returns true when a WebSocket close frame represents a permanent/config
+/// error that automatic reconnection cannot resolve (e.g. invalid setup
+/// argument `1007`, rejected key/model/policy `1008`, protocol errors,
+/// application `4xxx` codes, or server `1011` carrying a config/auth error).
+///
+/// Transient drops (`1001` GoAway, `1006` network blip, `1012`/`1013`/`1014`,
+/// generic `1011`) stay retryable so mobile Wi-Fi/4G handoffs keep recovering.
+@visibleForTesting
+bool isNonRetryableWsClose(int? code, String? reason) {
+  if (code == null || code == 1000) return false;
+  if (code == 1002 ||
+      code == 1003 ||
+      code == 1007 ||
+      code == 1008 ||
+      code == 1009 ||
+      code == 1010 ||
+      (code >= 4000 && code <= 4999)) {
+    return true;
+  }
+  final lower = (reason ?? '').toLowerCase();
+  if (lower.isEmpty) return false;
+  const permanentMarkers = <String>[
+    'not configured',
+    'api key',
+    'api_key',
+    'unauthorized',
+    'forbidden',
+    'permission',
+    'not found',
+    'unsupported',
+    'invalid argument',
+    'invalid model',
+    'quota',
+    'billing',
+    'http 401',
+    'http 403',
+    'http 404',
+  ];
+  return permanentMarkers.any(lower.contains);
+}
+
+/// Formats a user-facing French diagnostic message for a WebSocket close event
+/// while strictly redacting any key/token/header material.
+@visibleForTesting
+String formatWsCloseMessage(int? code, String? reason) {
+  final safeReason = sanitizeSensitiveMessage(reason ?? '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  final shortReason = safeReason.length > 140
+      ? '${safeReason.substring(0, 140)}…'
+      : safeReason;
+  final suffix = shortReason.isEmpty ? '' : ' : $shortReason';
+  if (code == 1007) {
+    return 'Paramètre de session refusé par Gemini (code 1007)$suffix';
+  }
+  if (code == 1008) {
+    return 'Accès refusé par Gemini (code 1008 — clé, modèle ou quota)$suffix';
+  }
+  if (code == 1011 && shortReason.toLowerCase().contains('not configured')) {
+    return 'Clé GEMINI_API_KEY absente sur le serveur (code 1011). '
+        'Ajoutez-la dans les paramètres du projet.';
+  }
+  if (code != null) {
+    return 'La conversation s’est interrompue (code $code)$suffix';
+  }
+  return 'La conversation s’est interrompue. Touchez le micro pour reprendre.';
+}
 
 /// Owns the live session lifecycle: connection, mic streaming, playback,
 /// barge-in, auto-reconnect, errors and cleanup.
@@ -91,12 +160,14 @@ class LiveSessionManager extends ChangeNotifier {
     unawaited(_webrtc.setDataProfile(settings.dataProfile));
     _webrtc.addListener(_onWebRtcChanged);
     settings_.addListener(_onSettingsChanged);
-    final initialKey = _normalizedKey(settings_.apiKey);
+    final initialKey = _effectiveClientKey();
     if (initialKey != null &&
         settings_.transportMode == LiveTransportMode.websocket) {
       _rebuildClient(initialKey);
     }
   }
+
+  static const _serverProxyClientSentinel = '__server_proxy__';
 
   static GeminiBackendClient _buildDefaultBackend(
     UserSettings settings,
@@ -106,6 +177,13 @@ class LiveSessionManager extends ChangeNotifier {
     if (remote.isNotEmpty) {
       return RemoteGeminiBackend(
         baseUri: Uri.parse(remote),
+        diagnostics: diagnostics,
+      );
+    }
+    final serverBase = settings.serverBackendBaseUri;
+    if (serverBase != null) {
+      return RemoteGeminiBackend(
+        baseUri: serverBase,
         diagnostics: diagnostics,
       );
     }
@@ -166,6 +244,10 @@ class LiveSessionManager extends ChangeNotifier {
   String? _errorMessage;
   bool _wasInterrupted = false;
   bool _wasReconnecting = false;
+  bool _needsFreshController = false;
+  int? _lastCloseCode;
+  String? _lastCloseReason;
+  String? _lastCloseErrorMessage;
   int? _lastSignature;
 
   String? _activeConversationId;
@@ -296,8 +378,8 @@ class LiveSessionManager extends ChangeNotifier {
     if (settings_.transportMode == LiveTransportMode.webrtc) {
       return _startWebRtc();
     }
-    final apiKey = _normalizedKey(settings_.apiKey);
-    if (apiKey == null) {
+    final clientKey = _effectiveClientKey();
+    if (clientKey == null) {
       const msg = 'Aucune clé API configurée. Ouvrez les paramètres.';
       _setError(msg);
       _setUiState(LiveSessionUiState.error);
@@ -320,10 +402,11 @@ class LiveSessionManager extends ChangeNotifier {
     _diagnostics.setTransportMode(LiveTransportMode.websocket);
 
     try {
-      if (_clientApiKey != apiKey || _controller == null) {
-        _rebuildClient(apiKey);
-      }
-      final controller = _controller!;
+      final needsRebuild =
+          _clientApiKey != clientKey ||
+          _controller == null ||
+          _needsFreshController ||
+          (_controller?.latestSessionHandle?.isNotEmpty ?? false);
 
       _setError(null);
       _setUiState(LiveSessionUiState.connecting);
@@ -341,10 +424,23 @@ class LiveSessionManager extends ChangeNotifier {
         return msg;
       }
 
-      // Archive any prior session's transcript before clearing for a new
-      // manual start; auto-reconnect keeps the same controller untouched.
+      // Archive any prior session's transcript before rebuilding or clearing
+      // for a new manual start; auto-reconnect keeps the same controller.
       await _archiveActiveConversation();
-      controller.clearHistory();
+      if (generation != _sessionGeneration || _isStopping) return null;
+
+      if (needsRebuild || _controller == null) {
+        // Manual starts must never reuse a stale session resumption handle
+        // from an earlier failed/closed/reconfigured session.
+        _rebuildClient(clientKey);
+      } else {
+        _controller!.clearHistory();
+      }
+      _needsFreshController = false;
+      _lastCloseCode = null;
+      _lastCloseReason = null;
+      _lastCloseErrorMessage = null;
+      final controller = _controller!;
       _lastSystemInstruction = settings_.systemInstruction;
 
       try {
@@ -358,15 +454,11 @@ class LiveSessionManager extends ChangeNotifier {
                     !identical(_controller, controller)) {
                   return;
                 }
-                _wasReconnecting = false;
+                // LiveService invokes onOpen before setupComplete arrives; stay
+                // in `connecting` (or `reconnecting`) until the server confirms
+                // setup so rejected setups do not flash a false "listening" UI.
                 _errorMessage = null;
-                _diagnostics.markSessionStarted();
-                if (_uiState == LiveSessionUiState.connecting ||
-                    _uiState == LiveSessionUiState.error) {
-                  _setUiState(LiveSessionUiState.listening);
-                } else {
-                  notifyListeners();
-                }
+                notifyListeners();
               },
               onError: (e, st) {
                 if (generation != _sessionGeneration ||
@@ -377,12 +469,17 @@ class LiveSessionManager extends ChangeNotifier {
                 // Never interpolate raw errors: socket errors can embed
                 // the request URL, which carries the API key.
                 debugPrint('Live error (${e.runtimeType})');
-                if (controller.isReconnecting) return;
-                _setUiState(LiveSessionUiState.error);
-                _setError(
-                  'Erreur de session. Vérifiez la clé API et le réseau, '
-                  'puis relancez la conversation.',
+                _diagnostics.recordError(
+                  'ws',
+                  'Erreur transport WebSocket (${e.runtimeType}).',
                 );
+                if (controller.isReconnecting) return;
+                final msg =
+                    _lastCloseErrorMessage ??
+                    'Erreur de session. Vérifiez la clé API et le réseau, '
+                        'puis relancez la conversation.';
+                _setUiState(LiveSessionUiState.error);
+                _setError(msg);
               },
               onClose: (code, reason) {
                 if (generation != _sessionGeneration ||
@@ -390,22 +487,55 @@ class LiveSessionManager extends ChangeNotifier {
                     !identical(_controller, controller)) {
                   return;
                 }
-                debugPrint('Live closed: code=$code');
+                final safeReason = sanitizeSensitiveMessage(reason ?? '')
+                    .replaceAll(RegExp(r'\s+'), ' ')
+                    .trim();
+                _lastCloseCode = code;
+                _lastCloseReason = safeReason.isEmpty ? null : safeReason;
+                debugPrint(
+                  'Live closed: code=$code${safeReason.isEmpty ? '' : ' reason=$safeReason'}',
+                );
+
+                final fatal = isNonRetryableWsClose(code, safeReason);
+                final formatted = formatWsCloseMessage(code, safeReason);
+
                 // The controller runs _handleClose() before invoking onClose,
                 // so isReconnecting is already true if a retry is scheduled.
+                if (fatal) {
+                  _lastCloseErrorMessage = formatted;
+                  _needsFreshController = true;
+                  _wasReconnecting = false;
+                  _diagnostics.markSessionEnded();
+                  _diagnostics.recordError('ws', formatted);
+                  if (controller.isReconnecting) {
+                    unawaited(controller.disconnect());
+                  }
+                  unawaited(_stopAudioQuietly());
+                  _setError(formatted);
+                  _setUiState(LiveSessionUiState.error);
+                  return;
+                }
+
                 if (controller.isReconnecting) {
                   _wasReconnecting = true;
+                  _diagnostics.incrementReconnects();
+                  _diagnostics.recordError(
+                    'ws',
+                    'Reconnexion WebSocket (code ${code ?? "?"})'
+                        '${safeReason.isEmpty ? "" : " : $safeReason"}',
+                  );
                   notifyListeners();
                   return;
                 }
+
                 if (controller.state == LiveSessionState.disconnected &&
                     !controller.isConnected) {
+                  _lastCloseErrorMessage = formatted;
+                  _needsFreshController = true;
                   _diagnostics.markSessionEnded();
+                  _diagnostics.recordError('ws', formatted);
                   unawaited(_stopAudioQuietly());
-                  _setError(
-                    'La conversation s’est interrompue. Touchez le micro '
-                    'pour reprendre.',
-                  );
+                  _setError(formatted);
                   _setUiState(LiveSessionUiState.error);
                 }
               },
@@ -415,11 +545,20 @@ class LiveSessionManager extends ChangeNotifier {
       } catch (e) {
         if (generation != _sessionGeneration || _isStopping) return null;
         debugPrint('Connect failed (${e.runtimeType})');
-        const netMsg =
-            'Connexion impossible. Vérifiez votre réseau et votre clé API.';
-        _setError(netMsg);
+        _needsFreshController = true;
+        final closeError = _lastCloseErrorMessage;
+        final msg = closeError ??
+            ((e is TimeoutException ||
+                    e.runtimeType.toString() == 'TimeoutException')
+                ? 'Délai dépassé lors de la connexion à Gemini Live (10 s). '
+                    'Vérifiez votre réseau, le modèle et la clé API.'
+                : 'Connexion impossible. Vérifiez votre réseau et votre clé API.');
+        if (closeError == null) {
+          _diagnostics.recordError('ws', msg);
+        }
+        _setError(msg);
         _setUiState(LiveSessionUiState.error);
-        return netMsg;
+        return msg;
       }
 
       if (generation != _sessionGeneration ||
@@ -497,7 +636,8 @@ class LiveSessionManager extends ChangeNotifier {
   }
 
   Future<String?> _startWebRtc() async {
-    if (!settings_.hasRemoteBackend &&
+    if (!settings_.serverBackendConfigured &&
+        !settings_.hasRemoteBackend &&
         _normalizedKey(settings_.effectiveApiKey) == null) {
       const msg = 'Aucune clé API configurée. Ouvrez les paramètres.';
       _setError(msg);
@@ -621,10 +761,12 @@ class LiveSessionManager extends ChangeNotifier {
     }
 
     if (decision.isOnset) {
-      // Flush pre-roll + first speech frame immediately so speech onset and
-      // barge-in never pay steady-state coalescing delay (even in Économie).
-      for (final frame in decision.chunksToSend) {
-        _sendAudioBytes(controller, frame);
+      // Flush pre-roll + first speech frame as ONE contiguous PCM packet so
+      // speech onset and barge-in avoid 4x burst headers and TCP spikes on
+      // constrained mobile links while adding zero latency.
+      final onsetBatch = coalescePcmChunks(decision.chunksToSend);
+      if (onsetBatch != null) {
+        _sendAudioBytes(controller, onsetBatch);
       }
       return;
     }
@@ -902,9 +1044,13 @@ class LiveSessionManager extends ChangeNotifier {
         !_isStopping &&
         _uiState != LiveSessionUiState.disconnected &&
         _uiState != LiveSessionUiState.error) {
+      _needsFreshController = true;
+      final detail = _lastCloseCode != null
+          ? ' (${formatWsCloseMessage(_lastCloseCode, _lastCloseReason)})'
+          : '';
       _errorMessage =
-          'La reconnexion a échoué après plusieurs tentatives. '
-          'Relancez la conversation.';
+          'La reconnexion a échoué après plusieurs tentatives$detail';
+      _diagnostics.recordError('ws', _errorMessage!);
       _uiState = LiveSessionUiState.error;
       unawaited(_stopAudioQuietly());
     }
@@ -963,10 +1109,39 @@ class LiveSessionManager extends ChangeNotifier {
     return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
   }
 
-  void _rebuildClient(String apiKey) {
+  String? _effectiveClientKey() {
+    if (settings_.serverBackendConfigured &&
+        settings_.serverBackendBaseUri != null) {
+      return _serverProxyClientSentinel;
+    }
+    return _normalizedKey(settings_.apiKey);
+  }
+
+  static String _buildProxyWsUrl(Uri apiBase) {
+    final wsScheme = apiBase.scheme == 'https' ? 'wss' : 'ws';
+    final cleanPath = apiBase.path.replaceAll(RegExp(r'/+$'), '');
+    return apiBase
+        .replace(
+          scheme: wsScheme,
+          path: '$cleanPath/ws',
+          query: '',
+          fragment: '',
+        )
+        .toString();
+  }
+
+  void _rebuildClient(String clientKey) {
     _teardownClient();
+    final useServerProxy =
+        clientKey == _serverProxyClientSentinel &&
+        settings_.serverBackendBaseUri != null;
     final service = LiveService(
-      apiKey: apiKey,
+      apiKey: useServerProxy ? '' : clientKey,
+      httpOptions: useServerProxy
+          ? HttpOptions(
+              baseUrl: _buildProxyWsUrl(settings_.serverBackendBaseUri!),
+            )
+          : null,
       connector: buildWsTransportConnector(
         policyProvider: () =>
             settings_.dataProfile.webSocketConfig.compressionPolicy,
@@ -982,7 +1157,7 @@ class LiveSessionManager extends ChangeNotifier {
         },
       ),
     );
-    _clientApiKey = apiKey;
+    _clientApiKey = clientKey;
     _controller = GeminiLiveSessionController(
       liveService: service,
       reconnectPolicy: _reconnectPolicy,
@@ -1004,6 +1179,10 @@ class LiveSessionManager extends ChangeNotifier {
     _clientApiKey = null;
     _wasInterrupted = false;
     _wasReconnecting = false;
+    _needsFreshController = false;
+    _lastCloseCode = null;
+    _lastCloseReason = null;
+    _lastCloseErrorMessage = null;
     _lastSignature = null;
   }
 
@@ -1084,6 +1263,7 @@ class LiveSessionManager extends ChangeNotifier {
     }
 
     if (transportChanged || modelChanged) {
+      _needsFreshController = true;
       if (_uiState == LiveSessionUiState.error || _errorMessage != null) {
         _errorMessage = null;
         if (_uiState == LiveSessionUiState.error) {
@@ -1096,7 +1276,7 @@ class LiveSessionManager extends ChangeNotifier {
       }
     }
 
-    final key = _normalizedKey(settings_.apiKey);
+    final key = _effectiveClientKey();
     if (key == _clientApiKey) {
       final nextInstruction = settings_.systemInstruction;
       if (nextInstruction != _lastSystemInstruction) {

@@ -73,6 +73,108 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+
+    test('OrbFrame transitions smoothly without phase jumps after idle', () {
+      final frame = OrbFrame();
+      // Simulate 60 seconds of calm idle session.
+      var t = 0.0;
+      for (var i = 0; i < 60 * 60; i++) {
+        t += 1 / 60;
+        frame.advance(t);
+      }
+
+      final prevWave = frame.wavePhase;
+      final prevSecondary = frame.secondaryPhase;
+      final prevFold = frame.foldPhase;
+      final prevCore = frame.corePhase;
+      final prevRim = frame.rimAngle;
+
+      // Sudden loud speech onset (both model speaking + amplitude spike).
+      frame.speakingTarget = 1.0;
+      frame.raw = 1.0;
+      t += 1 / 60;
+      frame.advance(t);
+
+      // Must advance only by dt * smoothedSpeed (~0.014 rad), never jump by t.
+      expect((frame.wavePhase - prevWave).abs(), lessThan(0.05));
+      expect((frame.secondaryPhase - prevSecondary).abs(), lessThan(0.05));
+      expect((frame.foldPhase - prevFold).abs(), lessThan(0.05));
+      expect((frame.corePhase - prevCore).abs(), lessThan(0.05));
+      expect((frame.rimAngle - prevRim).abs(), lessThan(0.05));
+
+      // Two-stage damped envelope stays velvety on first 33ms of onset.
+      t += 1 / 60;
+      frame.advance(t);
+      expect(frame.level, lessThan(0.15));
+
+      // After ~800ms it rises naturally near peak without teleporting.
+      for (var i = 0; i < 50; i++) {
+        t += 1 / 60;
+        frame.advance(t);
+      }
+      expect(frame.level, greaterThan(0.85));
+      expect(frame.speakingMix, greaterThan(0.90));
+      frame.dispose();
+    });
+  });
+
+  group('ConnectedComposerDock', () {
+    for (final mode in [ThemeMode.dark, ThemeMode.light]) {
+      for (final size in [
+        const Size(320, 640),
+        const Size(390, 844),
+        const Size(1440, 900),
+      ]) {
+        testWidgets('renders cleanly at ${size.width}x${size.height} in $mode', (
+          tester,
+        ) async {
+          _usePhoneViewport(tester, size);
+          final controller = TextEditingController();
+          final amp = ValueNotifier<double>(0.35);
+          addTearDown(() {
+            controller.dispose();
+            amp.dispose();
+          });
+
+          var sent = 0;
+          var stopped = 0;
+
+          await tester.pumpWidget(
+            _wrapMode(
+              Scaffold(
+                body: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ConnectedComposerDock(
+                    controller: controller,
+                    enabled: true,
+                    onSend: () => sent++,
+                    onToggle: () => stopped++,
+                    amplitude: amp,
+                  ),
+                ),
+              ),
+              mode,
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 120));
+          expect(tester.takeException(), isNull);
+          expect(find.text('Écrire à Gemini…'), findsOneWidget);
+          expect(find.byType(MicKey), findsOneWidget);
+
+          // Stop trigger works cleanly.
+          await tester.tap(find.bySemanticsLabel('Arrêter la conversation'));
+          await tester.pump();
+          expect(stopped, 1);
+
+          // Typing enables send action.
+          await tester.enterText(find.byType(TextField), 'Salut Gemini');
+          await tester.pump(const Duration(milliseconds: 220));
+          await tester.tap(find.bySemanticsLabel('Envoyer le message'));
+          await tester.pump();
+          expect(sent, 1);
+        });
+      }
+    }
   });
 
   group('TranscriptEntry', () {

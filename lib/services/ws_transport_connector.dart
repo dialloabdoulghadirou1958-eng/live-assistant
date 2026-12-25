@@ -1,6 +1,7 @@
 // ignore: depend_on_referenced_packages
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'ws_protocol_sanitizer.dart';
 import 'ws_transport_connector_stub.dart'
     if (dart.library.io) 'ws_transport_connector_io.dart'
     if (dart.library.js_interop) 'ws_transport_connector_web.dart'
@@ -49,12 +50,18 @@ typedef WsNegotiationCallback =
     void Function({required String requested, required String accepted});
 
 /// Builds a platform-aware [WsChannelConnector] for `gemini_live`'s
-/// `LiveService` so compression policy and negotiated extensions are explicitly
-/// controlled and observable instead of silently inheriting `dart:io` defaults.
+/// `LiveService` so compression policy, protocol normalization, and
+/// negotiated extensions are explicitly controlled across Web and mobile.
 WsChannelConnector buildWsTransportConnector({
   required WsCompressionPolicy Function() policyProvider,
   WsNegotiationCallback? onNegotiated,
-}) => impl.createConnector(
-  policyProvider: policyProvider,
-  onNegotiated: onNegotiated,
-);
+}) {
+  final rawConnector = impl.createConnector(
+    policyProvider: policyProvider,
+    onNegotiated: onNegotiated,
+  );
+  return (Uri uri, Map<String, dynamic> headers) async {
+    final channel = await rawConnector(uri, headers);
+    return SanitizingWebSocketChannel(channel);
+  };
+}

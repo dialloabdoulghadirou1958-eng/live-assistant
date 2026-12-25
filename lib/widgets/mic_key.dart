@@ -27,6 +27,7 @@ class MicKey extends StatefulWidget {
     required this.amplitude,
     this.hasError = false,
     this.size = 68,
+    this.embedded = false,
   });
 
   final VoidCallback onToggle;
@@ -35,6 +36,9 @@ class MicKey extends StatefulWidget {
   final bool hasError;
   final ValueListenable<double> amplitude;
   final double size;
+
+  /// Compact optical styling when nested inside the floating live composer dock.
+  final bool embedded;
 
   @override
   State<MicKey> createState() => _MicKeyState();
@@ -48,8 +52,34 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
     vsync: this,
     duration: const Duration(milliseconds: 5200),
   );
+  double _smoothAmp = 0.0;
+  Duration? _lastTick;
   bool _reduced = false;
   bool _tickerEnabled = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _sheen.addListener(_onTick);
+  }
+
+  void _onTick() {
+    if (!widget.isActive) {
+      if (_smoothAmp != 0.0) _smoothAmp = 0.0;
+      _lastTick = null;
+      return;
+    }
+    final now = _sheen.lastElapsedDuration;
+    final dt = (_lastTick == null || now == null)
+        ? 0.016
+        : ((now - _lastTick!).inMicroseconds / 1000000.0).clamp(0.0, 0.05);
+    _lastTick = now;
+    final target = widget.amplitude.value.clamp(0.0, 1.0);
+    final rate = target > _smoothAmp ? 6.5 : 3.2;
+    final lerp = 1.0 - math.exp(-dt * rate);
+    _smoothAmp += (target - _smoothAmp) * lerp;
+    if (target < 0.005 && _smoothAmp < 0.005) _smoothAmp = 0.0;
+  }
 
   @override
   void didChangeDependencies() {
@@ -64,6 +94,10 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isConnecting != widget.isConnecting ||
         oldWidget.isActive != widget.isActive) {
+      if (!widget.isActive) {
+        _smoothAmp = 0.0;
+        _lastTick = null;
+      }
       _syncAnimation();
     }
   }
@@ -74,15 +108,16 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
       return;
     }
     _sheen.duration = widget.isConnecting
-        ? const Duration(milliseconds: 1400)
+        ? const Duration(milliseconds: 1600)
         : widget.isActive
-        ? const Duration(milliseconds: 2600)
-        : const Duration(milliseconds: 6000);
+        ? const Duration(milliseconds: 4200)
+        : const Duration(milliseconds: 6200);
     if (!_sheen.isAnimating) _sheen.repeat();
   }
 
   @override
   void dispose() {
+    _sheen.removeListener(_onTick);
     _sheen.dispose();
     super.dispose();
   }
@@ -91,14 +126,21 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final reduced = MediaQuery.disableAnimationsOf(context);
-    final size = widget.size < 52 ? 52.0 : widget.size;
-    final outerSize = size + 22;
+    final minSize = widget.embedded ? 44.0 : 52.0;
+    final size = widget.size < minSize ? minSize : widget.size;
+    final outerSize = widget.embedded ? math.max(size + 4.0, 48.0) : size + 22;
 
     final label = widget.isActive
         ? 'Arrêter la conversation'
         : widget.isConnecting
         ? 'Annuler la connexion'
         : 'Démarrer la conversation';
+
+    final stopIconColor = widget.isActive
+        ? (colors.isDark
+              ? const Color(0xFFFFF1F2).withValues(alpha: 0.94)
+              : const Color(0xFF9F1239))
+        : Colors.white;
 
     return Semantics(
       button: true,
@@ -120,7 +162,7 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
             _pressed = false;
           }),
           child: AnimatedScale(
-            scale: _pressed ? 0.92 : (_hovered ? 1.05 : 1.0),
+            scale: _pressed ? 0.93 : (_hovered ? 1.04 : 1.0),
             duration: reduced ? Duration.zero : AppMotion.micro,
             curve: AppMotion.emphasized,
             child: SizedBox(
@@ -129,23 +171,23 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  // Procedural luminous glass ring + chromatic cyan aura.
                   IgnorePointer(
                     child: RepaintBoundary(
                       child: AnimatedBuilder(
-                        animation: Listenable.merge([_sheen, widget.amplitude]),
+                        animation: _sheen,
                         builder: (context, _) {
                           return CustomPaint(
                             size: Size.square(outerSize),
                             painter: _LuminousMicRingPainter(
                               discSize: size,
                               phase: reduced ? 0.2 : _sheen.value,
-                              amplitude: widget.isActive
-                                  ? widget.amplitude.value.clamp(0.0, 1.0)
+                              amplitude: (widget.isActive && !reduced)
+                                  ? _smoothAmp
                                   : 0.0,
                               isActive: widget.isActive,
                               isConnecting: widget.isConnecting,
                               hasError: widget.hasError,
+                              embedded: widget.embedded,
                               isHovered: _hovered,
                               isFocused: _focused,
                               isDark: colors.isDark,
@@ -158,7 +200,6 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
                     ),
                   ),
 
-                  // Interactive tap surface strictly matching the circular disc.
                   Material(
                     color: Colors.transparent,
                     shape: const CircleBorder(),
@@ -166,9 +207,14 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
                     child: InkWell(
                       customBorder: const CircleBorder(),
                       splashColor:
-                          (widget.isActive ? colors.error : colors.accent)
-                              .withValues(alpha: 0.22),
-                      highlightColor: Colors.white.withValues(alpha: 0.06),
+                          (widget.isActive
+                                  ? (colors.isDark
+                                        ? const Color(0xFFFB7185)
+                                        : colors.error)
+                                  : colors.accent)
+                              .withValues(alpha: 0.20),
+                      highlightColor: (colors.isDark ? Colors.white : colors.ink)
+                          .withValues(alpha: 0.06),
                       onTap: () {
                         HapticFeedback.mediumImpact();
                         widget.onToggle();
@@ -180,8 +226,8 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
                         if (_pressed != value) setState(() => _pressed = value);
                       },
                       child: SizedBox(
-                        width: size,
-                        height: size,
+                        width: widget.embedded ? outerSize : size,
+                        height: widget.embedded ? outerSize : size,
                         child: Center(
                           child: AnimatedSwitcher(
                             duration: reduced ? Duration.zero : AppMotion.micro,
@@ -189,8 +235,8 @@ class _MicKeyState extends State<MicKey> with SingleTickerProviderStateMixin {
                                 ? Icon(
                                     Icons.stop_rounded,
                                     key: const ValueKey('stop'),
-                                    size: size * 0.38,
-                                    color: Colors.white,
+                                    size: size * (widget.embedded ? 0.44 : 0.36),
+                                    color: stopIconColor,
                                   )
                                 : widget.isConnecting
                                 ? Icon(
@@ -231,6 +277,7 @@ class _LuminousMicRingPainter extends CustomPainter {
     required this.isActive,
     required this.isConnecting,
     required this.hasError,
+    required this.embedded,
     required this.isHovered,
     required this.isFocused,
     required this.isDark,
@@ -244,6 +291,7 @@ class _LuminousMicRingPainter extends CustomPainter {
   final bool isActive;
   final bool isConnecting;
   final bool hasError;
+  final bool embedded;
   final bool isHovered;
   final bool isFocused;
   final bool isDark;
@@ -259,18 +307,21 @@ class _LuminousMicRingPainter extends CustomPainter {
 
     const cyanBright = Color(0xFF2FF0FF);
     const violetGlint = Color(0xFFA855F7);
-    const roseTint = Color(0xFFFB7185);
+    const roseMuted = Color(0xFFF08094);
+    const roseSoft = Color(0xFFFDA4AF);
+    const roseDeepLight = Color(0xFFBE123C);
 
+    final activeTint = isDark ? roseMuted : roseDeepLight;
     final glowColor = isActive
-        ? errorColor
+        ? activeTint
         : isConnecting
         ? cyanBright
         : hasError
-        ? roseTint
+        ? roseMuted
         : accentColor;
 
-    // 0. Subtle ambient lift shadow in light mode so the glass disc floats naturally.
-    if (!isDark) {
+    // 0. Subtle ambient lift shadow in light mode (standalone only).
+    if (!isDark && !embedded) {
       final shadowPaint = Paint()
         ..shader =
             RadialGradient(
@@ -287,95 +338,130 @@ class _LuminousMicRingPainter extends CustomPainter {
       canvas.drawCircle(center.translate(0, 6), r + 14.0, shadowPaint);
     }
 
-    // 1. Soft radial outer aura (expands live with mic amplitude when active).
-    final haloBoost = isActive ? amplitude * 9.0 : (isHovered ? 3.5 : 0.0);
-    final haloR = r + 10.0 + haloBoost;
-    final haloAlpha = isActive
-        ? 0.28 + amplitude * 0.28
-        : (isHovered ? 0.28 : 0.17);
-    final haloPaint = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          glowColor.withValues(alpha: haloAlpha),
-          Colors.white.withValues(alpha: haloAlpha * 0.35),
-          Colors.transparent,
-        ],
-        stops: const [0.64, 0.80, 1.0],
-      ).createShader(Rect.fromCircle(center: center, radius: haloR));
-    canvas.drawCircle(center, haloR, haloPaint);
+    // 1. Soft radial outer aura (restrained in active & embedded modes so it
+    //    harmonizes calmly with VoiceOrb rather than screaming neon red).
+    if (!embedded) {
+      final haloBoost = isActive ? amplitude * 4.5 : (isHovered ? 3.5 : 0.0);
+      final haloR = r + (isActive ? 8.5 : 10.0) + haloBoost;
+      final haloAlpha = isActive
+          ? (isDark ? 0.18 + amplitude * 0.14 : 0.12 + amplitude * 0.08)
+          : (isHovered ? 0.28 : 0.17);
+      final haloPaint = Paint()
+        ..shader = RadialGradient(
+          colors: [
+            glowColor.withValues(alpha: haloAlpha),
+            (isActive ? violetGlint : Colors.white).withValues(
+              alpha: haloAlpha * 0.30,
+            ),
+            Colors.transparent,
+          ],
+          stops: const [0.62, 0.80, 1.0],
+        ).createShader(Rect.fromCircle(center: center, radius: haloR));
+      canvas.drawCircle(center, haloR, haloPaint);
+    }
 
-    // 2. Dark translucent midnight-obsidian glass disc interior.
+    // 2. Optical glass disc interior.
     final discPaint = Paint()
       ..shader = RadialGradient(
-        center: const Alignment(-0.2, -0.35),
+        center: const Alignment(-0.22, -0.32),
         radius: 1.12,
         colors: isActive
-            ? [
-                Color.lerp(const Color(0xFF1F0C12), errorColor, 0.28)!,
-                const Color(0xFF0A060B),
-              ]
+            ? (isDark
+                  ? [
+                      Color.lerp(
+                        const Color(0xFF1A111A),
+                        roseMuted,
+                        (isHovered ? 0.22 : 0.14) + amplitude * 0.08,
+                      )!,
+                      const Color(0xFF0A0810),
+                    ]
+                  : [
+                      isHovered
+                          ? const Color(0xFFFCE2E6)
+                          : const Color(0xFFFDF0F2),
+                      const Color(0xFFF6D5DA),
+                    ])
             : isDark
             ? [const Color(0xFF101522), const Color(0xFF04060E)]
             : [const Color(0xFF1B2030), const Color(0xFF0A0C16)],
         stops: const [0.0, 1.0],
       ).createShader(rect);
-    canvas.drawCircle(center, r - 0.6, discPaint);
+    canvas.drawCircle(center, r - 0.5, discPaint);
 
-    // Subtle internal rim vignette tying disc interior to the glowing cyan ring.
+    // Subtle internal glass bounce glint on the upper-left curve.
     final innerEdgePaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 3.2
-      ..color = glowColor.withValues(alpha: isActive ? 0.22 : 0.14);
-    canvas.drawCircle(center, r - 2.2, innerEdgePaint);
+      ..strokeWidth = isActive ? 1.8 : 3.2
+      ..color = isActive
+          ? (isDark
+                ? Colors.white.withValues(alpha: 0.07 + amplitude * 0.05)
+                : roseDeepLight.withValues(alpha: 0.08))
+          : glowColor.withValues(alpha: 0.14);
+    canvas.drawCircle(center, r - (isActive ? 1.4 : 2.2), innerEdgePaint);
 
-    // 3. Outer cyan chromatic halo stroke (matches reference ring cyan fringe).
-    final chromaPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = isHovered ? 5.8 : 4.8
-      ..shader = SweepGradient(
-        transform: GradientRotation(angle),
-        colors: isActive
-            ? [
-                errorColor.withValues(alpha: 0.72),
-                Colors.white.withValues(alpha: 0.35),
-                errorColor.withValues(alpha: 0.88),
-                errorColor.withValues(alpha: 0.72),
-              ]
-            : hasError
-            ? [
-                roseTint.withValues(alpha: 0.65),
-                const Color(0xFFFDA4AF).withValues(alpha: 0.38),
-                violetGlint.withValues(alpha: 0.30),
-                roseTint.withValues(alpha: 0.78),
-                roseTint.withValues(alpha: 0.65),
-              ]
-            : [
-                cyanBright.withValues(alpha: 0.68),
-                accentColor.withValues(alpha: 0.38),
-                violetGlint.withValues(alpha: 0.34),
-                cyanBright.withValues(alpha: 0.82),
-                cyanBright.withValues(alpha: 0.68),
-              ],
-      ).createShader(rect);
-    canvas.drawCircle(center, r, chromaPaint);
+    // 3. Soft chromatic fringe stroke (refined rose + violet whisper when live).
+    if (!embedded || !isActive) {
+      final chromaPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = isActive
+            ? (isHovered ? 3.2 : 2.6)
+            : (isHovered ? 5.8 : 4.8)
+        ..shader = SweepGradient(
+          transform: GradientRotation(angle),
+          colors: isActive
+              ? [
+                  activeTint.withValues(alpha: isDark ? 0.34 : 0.24),
+                  violetGlint.withValues(alpha: isDark ? 0.20 : 0.10),
+                  roseSoft.withValues(alpha: isDark ? 0.28 : 0.16),
+                  activeTint.withValues(alpha: isDark ? 0.34 : 0.24),
+                ]
+              : hasError
+              ? [
+                  roseMuted.withValues(alpha: 0.65),
+                  roseSoft.withValues(alpha: 0.38),
+                  violetGlint.withValues(alpha: 0.30),
+                  roseMuted.withValues(alpha: 0.78),
+                  roseMuted.withValues(alpha: 0.65),
+                ]
+              : [
+                  cyanBright.withValues(alpha: 0.68),
+                  accentColor.withValues(alpha: 0.38),
+                  violetGlint.withValues(alpha: 0.34),
+                  cyanBright.withValues(alpha: 0.82),
+                  cyanBright.withValues(alpha: 0.68),
+                ],
+        ).createShader(rect);
+      canvas.drawCircle(center, r, chromaPaint);
+    }
 
-    // 4. Razor-sharp luminous white core ring (signature of the user image).
+    // 4. Crisp optical rim hairline.
     final coreRingPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = isHovered ? 2.4 : 2.1
+      ..strokeWidth = isActive ? (embedded ? 1.2 : 1.35) : (isHovered ? 2.4 : 2.1)
       ..shader = SweepGradient(
         transform: GradientRotation(angle),
         colors: isActive
-            ? [
-                Colors.white.withValues(alpha: 0.96),
-                errorColor.withValues(alpha: 0.92),
-                Colors.white.withValues(alpha: 0.96),
-              ]
+            ? (isDark
+                  ? [
+                      roseSoft.withValues(
+                        alpha: (isHovered ? 0.78 : 0.56) + amplitude * 0.18,
+                      ),
+                      roseMuted.withValues(alpha: 0.42 + amplitude * 0.16),
+                      violetGlint.withValues(alpha: 0.36),
+                      roseSoft.withValues(
+                        alpha: (isHovered ? 0.78 : 0.56) + amplitude * 0.18,
+                      ),
+                    ]
+                  : [
+                      roseDeepLight.withValues(alpha: isHovered ? 0.56 : 0.38),
+                      roseDeepLight.withValues(alpha: 0.24),
+                      roseDeepLight.withValues(alpha: isHovered ? 0.56 : 0.38),
+                    ])
             : hasError
             ? [
                 Colors.white.withValues(alpha: 0.96),
-                const Color(0xFFFDA4AF),
-                roseTint.withValues(alpha: 0.88),
+                roseSoft,
+                roseMuted.withValues(alpha: 0.88),
                 Colors.white.withValues(alpha: 0.96),
               ]
             : [
@@ -386,15 +472,15 @@ class _LuminousMicRingPainter extends CustomPainter {
                 Colors.white.withValues(alpha: 0.98),
               ],
       ).createShader(rect);
-    canvas.drawCircle(center, r, coreRingPaint);
+    canvas.drawCircle(center, r - (embedded ? 0.6 : 0.0), coreRingPaint);
 
-    // 5. Amplitude-reactive outer ripple ring when live.
-    if (isActive && amplitude > 0.04) {
+    // 5. Delicate smooth breathing ring on standalone live mode.
+    if (isActive && !embedded && amplitude > 0.05) {
       final ampPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4
-        ..color = errorColor.withValues(alpha: 0.22 + amplitude * 0.45);
-      canvas.drawCircle(center, r + 4.5 + amplitude * 5.0, ampPaint);
+        ..strokeWidth = 1.0
+        ..color = activeTint.withValues(alpha: 0.14 + amplitude * 0.24);
+      canvas.drawCircle(center, r + 4.0 + amplitude * 3.5, ampPaint);
     }
 
     // 6. Crisp rotating sweep indicator when connecting.
@@ -417,9 +503,9 @@ class _LuminousMicRingPainter extends CustomPainter {
     if (isFocused) {
       final focusPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.8
-        ..color = cyanBright.withValues(alpha: 0.85);
-      canvas.drawCircle(center, r + 7.5, focusPaint);
+        ..strokeWidth = 1.6
+        ..color = (isActive ? activeTint : cyanBright).withValues(alpha: 0.80);
+      canvas.drawCircle(center, r + (embedded ? 2.5 : 7.5), focusPaint);
     }
   }
 
@@ -431,6 +517,7 @@ class _LuminousMicRingPainter extends CustomPainter {
       oldDelegate.isActive != isActive ||
       oldDelegate.isConnecting != isConnecting ||
       oldDelegate.hasError != hasError ||
+      oldDelegate.embedded != embedded ||
       oldDelegate.isHovered != isHovered ||
       oldDelegate.isFocused != isFocused ||
       oldDelegate.isDark != isDark ||

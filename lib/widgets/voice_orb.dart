@@ -52,11 +52,32 @@ class VoiceOrb extends StatefulWidget {
   State<VoiceOrb> createState() => _VoiceOrbState();
 }
 
-class _OrbFrame extends ChangeNotifier {
+/// Smooth, phase-continuous animation state for [VoiceOrb].
+///
+/// Exposed for unit testing so we can guarantee mathematically continuous
+/// motion across state transitions even after long idle sessions.
+class OrbFrame extends ChangeNotifier {
   double time = 1.6;
   double _last = 0;
   double raw = 0;
+  double _levelStage1 = 0;
   double level = 0;
+
+  // Cumulative phases integrated by `dt * speed` so changing states never
+  // causes a phase jump proportional to elapsed session time.
+  double breathPhase = 1.2;
+  double wavePhase = 1.6;
+  double dualPeakPhase = 0.9;
+  double secondaryPhase = -1.2;
+  double foldPhase = 0.8;
+  double corePhase = 1.6;
+  double coreSubPhase = -0.85;
+  double braidPhase = 0.0;
+  double particlePhase = 0.0;
+  double particlePulsePhase = 0.0;
+  double rimAngle = -0.7;
+  double sweepAngle = 0.0;
+
   double listenTarget = 0;
   double listenMix = 0;
   double thinkingTarget = 0;
@@ -73,6 +94,7 @@ class _OrbFrame extends ChangeNotifier {
 
   bool get isSettled =>
       (raw - level).abs() < 0.002 &&
+      (raw - _levelStage1).abs() < 0.002 &&
       (listenTarget - listenMix).abs() < 0.002 &&
       (thinkingTarget - thinkingMix).abs() < 0.002 &&
       (speakingTarget - speakingMix).abs() < 0.002 &&
@@ -89,6 +111,18 @@ class _OrbFrame extends ChangeNotifier {
     interruptRipple = 1.0;
   }
 
+  /// Effective continuous wave speed derived strictly from smoothed mixes.
+  double get waveSpeed {
+    final activeBoost =
+        0.30 * listenMix +
+        0.44 * speakingMix +
+        0.34 * thinkingMix +
+        0.54 * connectingMix +
+        0.20 * reconnectMix;
+    final audioLift = 0.16 * level * (listenMix + speakingMix);
+    return (0.76 + activeBoost + audioLift) * (1.0 - 0.50 * errorMix);
+  }
+
   void advance(double seconds) {
     final rawDt = _last == 0 ? 0.016 : (seconds - _last).clamp(0.0, 0.05);
     _last = seconds;
@@ -96,14 +130,23 @@ class _OrbFrame extends ChangeNotifier {
     time += dt;
 
     final clampedRaw = raw.clamp(0.0, 1.0);
-    // Asymmetric acoustic envelope: fast attack on speech onset, smooth decay.
-    final envRate = clampedRaw > level ? 18.0 : 8.2;
-    final envLerp = 1.0 - math.exp(-dt * envRate);
-    final mixLerp = 1.0 - math.exp(-dt * 6.8);
+    // Two-stage softly damped acoustic envelope eliminates harsh syllable snaps
+    // while keeping speech onset clearly alive and responsive.
+    final stage1Rate = clampedRaw > _levelStage1 ? 8.2 : 4.2;
+    final stage1Lerp = 1.0 - math.exp(-dt * stage1Rate);
+    _levelStage1 += (clampedRaw - _levelStage1) * stage1Lerp;
 
-    level += (clampedRaw - level) * envLerp;
-    if (clampedRaw < 0.002 && level < 0.002) level = 0;
+    final stage2Rate = _levelStage1 > level ? 6.4 : 3.2;
+    final stage2Lerp = 1.0 - math.exp(-dt * stage2Rate);
+    level += (_levelStage1 - level) * stage2Lerp;
 
+    if (clampedRaw < 0.002 && _levelStage1 < 0.002 && level < 0.002) {
+      _levelStage1 = 0;
+      level = 0;
+    }
+
+    // Velvety state crossfade (~350-550ms settling instead of sharp snap).
+    final mixLerp = 1.0 - math.exp(-dt * 3.4);
     listenMix += (listenTarget - listenMix) * mixLerp;
     thinkingMix += (thinkingTarget - thinkingMix) * mixLerp;
     speakingMix += (speakingTarget - speakingMix) * mixLerp;
@@ -111,8 +154,31 @@ class _OrbFrame extends ChangeNotifier {
     reconnectMix += (reconnectTarget - reconnectMix) * mixLerp;
     errorMix += (errorTarget - errorMix) * mixLerp;
 
+    // Integrate continuous phases from smoothed speed so transitions are C1.
+    final speed = waveSpeed;
+    breathPhase += dt * 0.92;
+    wavePhase += dt * speed;
+    dualPeakPhase += dt * speed * 0.50;
+    secondaryPhase += dt * speed * 0.70;
+    foldPhase += dt * speed * 0.46;
+    corePhase += dt * speed * 0.90;
+    coreSubPhase += dt * speed * 0.44;
+    braidPhase += dt * (0.95 + 0.35 * thinkingMix);
+    particlePhase += dt * (0.14 + 0.08 * (listenMix + speakingMix));
+    particlePulsePhase += dt * 1.15;
+
+    final rimSpeed =
+        0.06 +
+        0.10 * listenMix +
+        0.16 * speakingMix +
+        0.55 * thinkingMix +
+        1.15 * connectingMix +
+        0.30 * reconnectMix;
+    rimAngle += dt * rimSpeed;
+    sweepAngle += dt * 1.55;
+
     if (interruptRipple > 0) {
-      interruptRipple *= math.exp(-dt * 3.9);
+      interruptRipple *= math.exp(-dt * 3.2);
       if (interruptRipple < 0.004) interruptRipple = 0;
     }
 
@@ -120,7 +186,9 @@ class _OrbFrame extends ChangeNotifier {
   }
 
   void snap() {
-    level = raw.clamp(0.0, 1.0);
+    final clampedRaw = raw.clamp(0.0, 1.0);
+    _levelStage1 = clampedRaw;
+    level = clampedRaw;
     listenMix = listenTarget;
     thinkingMix = thinkingTarget;
     speakingMix = speakingTarget;
@@ -134,7 +202,7 @@ class _OrbFrame extends ChangeNotifier {
 
 class _VoiceOrbState extends State<VoiceOrb>
     with SingleTickerProviderStateMixin {
-  final _OrbFrame _frame = _OrbFrame();
+  final OrbFrame _frame = OrbFrame();
   late final Ticker _ticker;
   bool _reduced = false;
   bool _tickerEnabled = true;
@@ -201,13 +269,18 @@ class _VoiceOrbState extends State<VoiceOrb>
   double _readLevel() {
     final mic = (widget.micAmplitude?.value ?? 0).clamp(0.0, 1.0);
     final out = (widget.outputAmplitude?.value ?? 0).clamp(0.0, 1.0);
+    // Soft-knee acoustic scaling prevents normal speech from slamming to 1.0.
+    double shape(double v, double gain) =>
+        (math.pow(v, 0.92).toDouble() * gain).clamp(0.0, 1.0);
     return switch (widget.state) {
-      LiveSessionUiState.listening => (mic * 1.35).clamp(0.0, 1.0),
-      LiveSessionUiState.modelSpeaking =>
-        (math.max(out, mic * 0.12) * 1.3).clamp(0.0, 1.0),
-      LiveSessionUiState.thinking => 0.28,
-      LiveSessionUiState.connecting => 0.22,
-      LiveSessionUiState.reconnecting => 0.20,
+      LiveSessionUiState.listening => shape(mic, 1.05),
+      LiveSessionUiState.modelSpeaking => shape(
+        math.max(out, mic * 0.08),
+        1.02,
+      ),
+      LiveSessionUiState.thinking => 0.24,
+      LiveSessionUiState.connecting => 0.20,
+      LiveSessionUiState.reconnecting => 0.18,
       LiveSessionUiState.disconnected || LiveSessionUiState.error => 0.0,
     };
   }
@@ -345,7 +418,7 @@ class _CrystalSpherePainter extends CustomPainter {
     required this.idleMotion,
   }) : super(repaint: frame);
 
-  final _OrbFrame frame;
+  final OrbFrame frame;
   final LiveSessionUiState state;
   final AppColors colors;
   final bool reducedMotion;
@@ -381,7 +454,18 @@ class _CrystalSpherePainter extends CustomPainter {
     final s = math.min(size.width, size.height);
     if (s <= 0) return;
     final unit = s / 220.0;
-    final t = reducedMotion ? 1.6 : frame.time;
+    final breathPhase = reducedMotion ? 1.2 : frame.breathPhase;
+    final wavePhase = reducedMotion ? 1.6 : frame.wavePhase;
+    final dualPeakPhase = reducedMotion ? 0.9 : frame.dualPeakPhase;
+    final secondaryPhase = reducedMotion ? -1.2 : frame.secondaryPhase;
+    final foldPhase = reducedMotion ? 0.8 : frame.foldPhase;
+    final corePhase = reducedMotion ? 1.6 : frame.corePhase;
+    final coreSubPhase = reducedMotion ? -0.85 : frame.coreSubPhase;
+    final braidPhase = reducedMotion ? 0.0 : frame.braidPhase;
+    final particlePhase = reducedMotion ? 0.0 : frame.particlePhase;
+    final particlePulsePhase = reducedMotion ? 0.0 : frame.particlePulsePhase;
+    final rimAngle = reducedMotion ? -0.7 : frame.rimAngle;
+    final sweepAngle = reducedMotion ? 0.0 : frame.sweepAngle;
 
     final listenMix = frame.listenMix.clamp(0.0, 1.0);
     final thinkingMix = frame.thinkingMix.clamp(0.0, 1.0);
@@ -402,12 +486,12 @@ class _CrystalSpherePainter extends CustomPainter {
 
     final idleBreath =
         (!reducedMotion && idleMotion && activeMix < 0.05 && errorMix < 0.05)
-        ? 0.5 + 0.5 * math.sin(t * 1.15)
+        ? 0.5 + 0.5 * math.sin(breathPhase)
         : 0.45;
 
     // Slight vertical offset leaves room for the grounded floor reflection.
     final sphereR =
-        s * (0.405 + 0.008 * idleBreath * (1 - activeMix) + 0.018 * level);
+        s * (0.405 + 0.007 * idleBreath * (1 - activeMix) + 0.012 * level);
     final center = Offset(size.width / 2, size.height * 0.465);
     final sphereRect = Rect.fromCircle(center: center, radius: sphereR);
 
@@ -477,7 +561,7 @@ class _CrystalSpherePainter extends CustomPainter {
     // ------------------------------------------------------------------
     // 2. Soft ambient outer optical bloom hugging the sphere
     // ------------------------------------------------------------------
-    final bloomR = sphereR * (1.28 + 0.12 * level * activeMix);
+    final bloomR = sphereR * (1.28 + 0.07 * level * activeMix);
     final bloomAlpha =
         (colors.isDark ? 0.18 : 0.11) +
         0.16 * activeMix * (0.4 + 0.6 * level) +
@@ -575,13 +659,15 @@ class _CrystalSpherePainter extends CustomPainter {
     // 5. Floating luminous micro-particles inside the glass
     // ------------------------------------------------------------------
     for (final pt in _particles) {
-      final driftA = pt.angle + t * (pt.isCyan ? 0.18 : -0.14);
-      final driftR = pt.dist + 0.03 * math.sin(t * 1.1 + pt.phase);
+      final driftA = pt.angle + particlePhase * (pt.isCyan ? 1.0 : -0.78);
+      final driftR =
+          pt.dist + 0.025 * math.sin(particlePulsePhase * 0.85 + pt.phase);
       final pos = Offset(
         center.dx + math.cos(driftA) * sphereR * driftR,
         center.dy + sphereR * 0.15 + math.sin(driftA) * sphereR * driftR * 0.62,
       );
-      final twinkle = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(t * 2.1 + pt.phase));
+      final twinkle =
+          0.35 + 0.65 * (0.5 + 0.5 * math.sin(particlePulsePhase + pt.phase));
       _fillPaint
         ..shader = null
         ..color = (pt.isCyan ? cyanCore : magentaGlow).withValues(
@@ -593,22 +679,14 @@ class _CrystalSpherePainter extends CustomPainter {
     // ------------------------------------------------------------------
     // 6. Layered 3D cyan-to-violet audio waveform mesh / silk ribbons
     // ------------------------------------------------------------------
-    final speed =
-        (0.95 +
-            0.85 * listenMix +
-            1.45 * speakingMix +
-            1.1 * thinkingMix +
-            1.6 * connectingMix +
-            0.5 * reconnectMix) *
-        (1.0 - 0.55 * errorMix);
     final baseEnergy =
-        0.54 +
-        0.12 * idleBreath * (1 - activeMix) +
-        0.46 * level * (listenMix + speakingMix) +
-        0.24 * speakingMix +
-        0.16 * thinkingMix +
-        0.12 * connectingMix;
-    final energy = baseEnergy * (1.0 - 0.42 * errorMix);
+        0.50 +
+        0.10 * idleBreath * (1 - activeMix) +
+        0.30 * level * (listenMix + speakingMix) +
+        0.14 * speakingMix +
+        0.10 * thinkingMix +
+        0.08 * connectingMix;
+    final energy = baseEnergy * (1.0 - 0.40 * errorMix);
 
     final waveShader = LinearGradient(
       begin: Alignment.centerLeft,
@@ -644,29 +722,27 @@ class _CrystalSpherePainter extends CustomPainter {
             .toDouble();
         final dualPeak =
             0.35 +
-            0.82 *
+            0.80 *
                 math.sin(u * math.pi * 2.0 + 0.15).abs() *
-                (0.75 + 0.25 * math.cos(t * speed * 0.6));
+                (0.78 + 0.22 * math.cos(dualPeakPhase));
 
         final phaseShift = f * 1.45 - 0.72;
         final primary = math.sin(
-          xNorm * math.pi * 2.15 + t * speed + phaseShift,
+          xNorm * math.pi * 2.15 + wavePhase + phaseShift,
         );
         final secondary = math.sin(
-          xNorm * math.pi * 3.4 - t * (speed * 0.78) + f * 2.1,
+          xNorm * math.pi * 3.4 - secondaryPhase + f * 2.1,
         );
         final ribbonFold =
-            math.cos(xNorm * math.pi * 1.4 + t * speed * 0.55) *
-            centered *
-            0.38;
+            math.cos(xNorm * math.pi * 1.4 + foldPhase) * centered * 0.36;
 
         final thinkBraid =
             thinkingMix *
-            math.sin(xNorm * math.pi * 3.0 + t * 2.2 + f * math.pi * 2) *
-            0.22;
+            math.sin(xNorm * math.pi * 3.0 + braidPhase + f * math.pi * 2) *
+            0.20;
 
         final yWave =
-            (primary * 0.52 + secondary * 0.26 + ribbonFold + thinkBraid) *
+            (primary * 0.52 + secondary * 0.25 + ribbonFold + thinkBraid) *
             dualPeak *
             rimTaper *
             energy;
@@ -713,10 +789,10 @@ class _CrystalSpherePainter extends CustomPainter {
           .pow((1.0 - xNorm * xNorm).clamp(0.0, 1.0), 0.34)
           .toDouble();
       final coreWave =
-          (math.sin(xNorm * math.pi * 2.15 + t * speed) * 0.42 +
-              math.sin(xNorm * math.pi * 1.1 - t * speed * 0.55) * 0.22) *
+          (math.sin(xNorm * math.pi * 2.15 + corePhase) * 0.42 +
+              math.sin(xNorm * math.pi * 1.1 - coreSubPhase) * 0.22) *
           rimTaper *
-          (0.28 + 0.32 * energy) *
+          (0.28 + 0.30 * energy) *
           (1.0 - 0.28 * errorMix);
       final x = center.dx + xNorm * sphereR * 0.99;
       final y = center.dy + coreWave * sphereR * 0.62;
@@ -784,11 +860,7 @@ class _CrystalSpherePainter extends CustomPainter {
     // 8. Razor-sharp crystal glass rim (lavender / white / cyan glint)
     // ------------------------------------------------------------------
     final rimShader = SweepGradient(
-      transform: GradientRotation(
-        connectingMix > 0.05 || thinkingMix > 0.05
-            ? t * (connectingMix > thinkingMix ? 2.4 : 0.9)
-            : -0.7,
-      ),
+      transform: GradientRotation(rimAngle),
       colors: errorMix > 0.35
           ? [
               colors.error.withValues(alpha: 0.78),
@@ -832,7 +904,7 @@ class _CrystalSpherePainter extends CustomPainter {
         ..color = arcColor.withValues(alpha: sweepMix * 0.9);
       canvas.drawArc(
         Rect.fromCircle(center: center, radius: sphereR * 1.07),
-        t * 2.4 - math.pi / 2,
+        sweepAngle - math.pi / 2,
         1.35,
         false,
         _strokePaint,

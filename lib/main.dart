@@ -101,7 +101,7 @@ class _LiveAssistantAppState extends State<LiveAssistantApp> {
               ),
             );
           },
-          home: !widget.settings.hasApiKey
+          home: !widget.settings.isReady
               ? ApiKeySetupScreen(settings: widget.settings)
               : HomeScreen(manager: _manager, settings: widget.settings),
           routes: {

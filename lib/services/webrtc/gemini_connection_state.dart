@@ -282,7 +282,7 @@ class GeminiDiagnosticsSnapshot {
 
 final _authTokenPathRe = RegExp(r'auth_tokens/[A-Za-z0-9._\-]+');
 final _googleApiKeyRe = RegExp(r'AIza[0-9A-Za-z_\-]{10,}');
-final _querySecretRe = RegExp(r'([?&](?:key|auth_token)=)[^&\s]+');
+final _querySecretRe = RegExp(r'([?&](?:key|auth_token|access_token)=)[^&\s]+');
 final _bearerRe = RegExp(r'(Bearer\s+)[A-Za-z0-9._\-]+', caseSensitive: false);
 final _apiKeyHeaderRe = RegExp(
   r'(x-goog-api-key\s*[:=]\s*)[^\s,;]+',

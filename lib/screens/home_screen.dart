@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, ValueListenable, defaultTargetPlatform, kIsWeb;
@@ -347,15 +348,13 @@ class _HomeScreenState extends State<HomeScreen>
                                 ),
                               ),
                           child: connected
-                              ? _ConnectedComposerBar(
+                              ? ConnectedComposerDock(
                                   key: const ValueKey('dock-connected'),
+                                  controller: _textController,
+                                  enabled: true,
+                                  onSend: _sendText,
                                   onToggle: _toggleSession,
                                   amplitude: manager.audio.micAmplitude,
-                                  composer: _Composer(
-                                    controller: _textController,
-                                    enabled: true,
-                                    onSend: _sendText,
-                                  ),
                                 )
                               : _FloatingMicAction(
                                   key: const ValueKey('dock-idle'),
@@ -1526,95 +1525,48 @@ class _BreathingLabelState extends State<_BreathingLabel>
 // Connected Live Composer Bar
 // ---------------------------------------------------------------------------
 
-class _ConnectedComposerBar extends StatelessWidget {
-  const _ConnectedComposerBar({
+/// Floating optical-glass dock uniting the live text composer, send action,
+/// and refined voice-session stop control without a heavy slab or flat divider.
+class ConnectedComposerDock extends StatefulWidget {
+  const ConnectedComposerDock({
     super.key,
-    required this.onToggle,
-    required this.amplitude,
-    required this.composer,
-  });
-
-  final VoidCallback onToggle;
-  final ValueListenable<double> amplitude;
-  final Widget composer;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
-    final leftPad = MediaQuery.sizeOf(context).width < 380
-        ? AppSpace.md
-        : AppSpace.xl;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        HairlineDivider(color: colors.border.withValues(alpha: 0.6)),
-        ColoredBox(
-          color: colors.surface.withValues(alpha: colors.isDark ? 0.85 : 0.90),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  leftPad,
-                  AppSpace.sm,
-                  AppSpace.sm,
-                  bottomInset + AppSpace.sm,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(child: composer),
-                    const SizedBox(width: AppSpace.xs),
-                    MicKey(
-                      onToggle: onToggle,
-                      isActive: true,
-                      isConnecting: false,
-                      amplitude: amplitude,
-                      size: 54,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _Composer extends StatefulWidget {
-  const _Composer({
     required this.controller,
     required this.enabled,
     required this.onSend,
+    required this.onToggle,
+    required this.amplitude,
   });
 
   final TextEditingController controller;
   final bool enabled;
   final VoidCallback onSend;
+  final VoidCallback onToggle;
+  final ValueListenable<double> amplitude;
 
   @override
-  State<_Composer> createState() => _ComposerState();
+  State<ConnectedComposerDock> createState() => _ConnectedComposerDockState();
 }
 
-class _ComposerState extends State<_Composer> {
+class _ConnectedComposerDockState extends State<ConnectedComposerDock> {
+  final FocusNode _focusNode = FocusNode();
   bool _hasText = false;
+  bool _focused = false;
 
   @override
   void initState() {
     super.initState();
+    _hasText = widget.controller.text.trim().isNotEmpty;
     widget.controller.addListener(_onText);
+    _focusNode.addListener(_onFocus);
   }
 
   @override
-  void didUpdateWidget(covariant _Composer oldWidget) {
+  void didUpdateWidget(covariant ConnectedComposerDock oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onText);
       widget.controller.addListener(_onText);
+      _hasText = widget.controller.text.trim().isNotEmpty;
     }
   }
 
@@ -1623,72 +1575,376 @@ class _ComposerState extends State<_Composer> {
     if (hasText != _hasText) setState(() => _hasText = hasText);
   }
 
+  void _onFocus() {
+    if (_focusNode.hasFocus != _focused) {
+      setState(() => _focused = _focusNode.hasFocus);
+    }
+  }
+
   @override
   void dispose() {
     widget.controller.removeListener(_onText);
+    _focusNode.removeListener(_onFocus);
+    _focusNode.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final size = MediaQuery.sizeOf(context);
+    final narrow = size.width < 380;
+    final compactH = size.height < 700;
+    final hPad = narrow ? AppSpace.md : AppSpace.xl;
     final canSend = widget.enabled && _hasText;
 
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 52, maxHeight: 112),
-      child: Container(
-        decoration: BoxDecoration(
-          color: colors.surfaceRaised,
-          borderRadius: BorderRadius.circular(26),
-          border: Border.all(color: colors.border),
+    final capsuleFill = colors.isDark
+        ? const Color(0xFF0E1118).withValues(alpha: 0.78)
+        : Colors.white.withValues(alpha: 0.88);
+    final dividerColor = colors.isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : colors.border.withValues(alpha: 0.85);
+    final radius = BorderRadius.circular(30);
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            colors.background.withValues(alpha: 0.0),
+            colors.background.withValues(alpha: colors.isDark ? 0.56 : 0.68),
+            colors.background.withValues(alpha: colors.isDark ? 0.82 : 0.88),
+          ],
+          stops: const [0.0, 0.55, 1.0],
         ),
-        padding: const EdgeInsets.only(left: AppSpace.lg, right: 2),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: TextField(
-                controller: widget.controller,
-                enabled: widget.enabled,
-                minLines: 1,
-                maxLines: 3,
-                scrollPadding: const EdgeInsets.only(bottom: 96),
-                style: AppText.input.copyWith(color: colors.ink),
-                cursorColor: colors.accent,
-                textInputAction: TextInputAction.send,
-                textCapitalization: TextCapitalization.sentences,
-                onSubmitted: (_) => widget.onSend(),
-                decoration: InputDecoration(
-                  hintText: 'Écrire à Gemini…',
-                  hintStyle: AppText.input.copyWith(color: colors.inkMuted),
-                  filled: false,
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 14),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  disabledBorder: InputBorder.none,
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 620),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              hPad,
+              compactH ? AppSpace.sm : AppSpace.md,
+              hPad,
+              bottomInset + (compactH ? AppSpace.md : AppSpace.lg),
+            ),
+            child: AnimatedContainer(
+              duration: reduced ? Duration.zero : const Duration(milliseconds: 220),
+              curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                boxShadow: [
+                  BoxShadow(
+                    color: _focused
+                        ? colors.accent.withValues(
+                            alpha: colors.isDark ? 0.15 : 0.11,
+                          )
+                      : (colors.isDark
+                            ? const Color(0xFF000000).withValues(alpha: 0.42)
+                            : colors.shadow.withValues(alpha: 0.045)),
+                  blurRadius: _focused ? 28 : 24,
+                  spreadRadius: -10,
+                  offset: Offset(0, _focused ? 10 : 8),
+                  ),
+                  if (colors.isDark && !_focused)
+                    BoxShadow(
+                      color: const Color(0xFF8B5CF6).withValues(alpha: 0.06),
+                      blurRadius: 24,
+                      spreadRadius: -10,
+                      offset: const Offset(0, -2),
+                    ),
+                ],
+              ),
+              child: CustomPaint(
+                foregroundPainter: _OpticalCapsuleRimPainter(
+                  radius: 30,
+                  isDark: colors.isDark,
+                  focused: _focused,
+                  accent: colors.accent,
+                  borderFallback: colors.border,
+                ),
+                child: ClipRRect(
+                  borderRadius: radius,
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                    child: Container(
+                      constraints: const BoxConstraints(
+                        minHeight: 56,
+                        maxHeight: 120,
+                      ),
+                      decoration: BoxDecoration(
+                        color: capsuleFill,
+                        borderRadius: radius,
+                        gradient: colors.isDark
+                            ? LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Colors.white.withValues(alpha: 0.055),
+                                  Colors.transparent,
+                                ],
+                                stops: const [0.0, 0.42],
+                              )
+                            : null,
+                      ),
+                      padding: EdgeInsets.fromLTRB(
+                        narrow ? 16 : 20,
+                        4,
+                        5,
+                        4,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: widget.controller,
+                              focusNode: _focusNode,
+                              enabled: widget.enabled,
+                              minLines: 1,
+                              maxLines: 3,
+                              scrollPadding: const EdgeInsets.only(bottom: 112),
+                              style: AppText.input.copyWith(
+                                color: colors.ink,
+                                fontSize: 15,
+                                height: 1.38,
+                              ),
+                              cursorColor: colors.accent,
+                              textInputAction: TextInputAction.send,
+                              textCapitalization: TextCapitalization.sentences,
+                              onSubmitted: (_) {
+                                if (canSend) widget.onSend();
+                              },
+                              decoration: InputDecoration(
+                                hintText: 'Écrire à Gemini…',
+                                hintStyle: AppText.input.copyWith(
+                                  color: colors.inkMuted.withValues(
+                                    alpha: colors.isDark ? 0.78 : 0.85,
+                                  ),
+                                  fontSize: 15,
+                                ),
+                                filled: false,
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  vertical: 13.5,
+                                ),
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                disabledBorder: InputBorder.none,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: _DockSendButton(
+                              canSend: canSend,
+                              reduced: reduced,
+                              onPressed: canSend ? widget.onSend : null,
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(4, 0, 4, 13),
+                            child: SizedBox(
+                              width: 1,
+                              height: 22,
+                              child: ColoredBox(color: dividerColor),
+                            ),
+                          ),
+                          MicKey(
+                            onToggle: widget.onToggle,
+                            isActive: true,
+                            isConnecting: false,
+                            embedded: true,
+                            amplitude: widget.amplitude,
+                            size: 44,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 2),
-              child: StudioIconButton(
-                icon: Icons.arrow_upward_rounded,
-                tooltip: 'Envoyer',
-                semanticLabel: 'Envoyer le message',
-                iconSize: 18,
-                size: 48,
-                background: canSend ? colors.accent : Colors.transparent,
-                foreground: canSend ? colors.onAccent : colors.inkMuted,
-                onPressed: canSend ? widget.onSend : null,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
   }
+}
+
+class _DockSendButton extends StatelessWidget {
+  const _DockSendButton({
+    required this.canSend,
+    required this.reduced,
+    required this.onPressed,
+  });
+
+  final bool canSend;
+  final bool reduced;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final duration = reduced ? Duration.zero : const Duration(milliseconds: 180);
+
+    return Semantics(
+      button: true,
+      enabled: canSend,
+      label: 'Envoyer le message',
+      excludeSemantics: true,
+      onTap: onPressed,
+      child: Tooltip(
+        message: 'Envoyer',
+        excludeFromSemantics: true,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: AnimatedScale(
+              scale: canSend ? 1.0 : 0.92,
+              duration: duration,
+              curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+              child: Material(
+                color: Colors.transparent,
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onPressed,
+                  splashColor: colors.accent.withValues(alpha: 0.24),
+                  highlightColor: colors.ink.withValues(alpha: 0.05),
+                  child: AnimatedContainer(
+                    duration: duration,
+                    curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: canSend
+                          ? LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: colors.isDark
+                                  ? const [
+                                      Color(0xFF5EEAD4),
+                                      Color(0xFF22D3EE),
+                                    ]
+                                  : [
+                                      colors.accent,
+                                      Color.lerp(
+                                        colors.accent,
+                                        const Color(0xFF0E7490),
+                                        0.35,
+                                      )!,
+                                    ],
+                            )
+                          : null,
+                      color: canSend
+                          ? null
+                          : (colors.isDark
+                                ? Colors.white.withValues(alpha: 0.045)
+                                : colors.surfaceRaised.withValues(alpha: 0.72)),
+                      boxShadow: canSend
+                          ? [
+                              BoxShadow(
+                                color: (colors.isDark
+                                        ? const Color(0xFF22D3EE)
+                                        : colors.accent)
+                                    .withValues(alpha: 0.28),
+                                blurRadius: 12,
+                                spreadRadius: -2,
+                              ),
+                            ]
+                          : null,
+                    ),
+                    child: Icon(
+                      Icons.arrow_upward_rounded,
+                      size: 18,
+                      color: canSend
+                          ? colors.onAccent
+                          : colors.inkMuted.withValues(alpha: 0.65),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _OpticalCapsuleRimPainter extends CustomPainter {
+  const _OpticalCapsuleRimPainter({
+    required this.radius,
+    required this.isDark,
+    required this.focused,
+    required this.accent,
+    required this.borderFallback,
+  });
+
+  final double radius;
+  final bool isDark;
+  final bool focused;
+  final Color accent;
+  final Color borderFallback;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(
+      rect.deflate(0.6),
+      Radius.circular(radius),
+    );
+
+    const cyanGlint = Color(0xFF2FF0FF);
+    const violetGlint = Color(0xFFA855F7);
+
+    final rimColors = focused
+        ? [
+            cyanGlint.withValues(alpha: isDark ? 0.56 : 0.45),
+            accent.withValues(alpha: isDark ? 0.50 : 0.48),
+            violetGlint.withValues(alpha: isDark ? 0.38 : 0.25),
+          ]
+        : isDark
+        ? [
+            cyanGlint.withValues(alpha: 0.19),
+            Colors.white.withValues(alpha: 0.12),
+            violetGlint.withValues(alpha: 0.18),
+          ]
+        : [
+            accent.withValues(alpha: 0.18),
+            borderFallback.withValues(alpha: 0.95),
+            violetGlint.withValues(alpha: 0.14),
+          ];
+
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = focused ? 1.25 : 1.0
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: rimColors,
+        stops: const [0.0, 0.5, 1.0],
+      ).createShader(rect);
+
+    canvas.drawRRect(rrect, paint);
+  }
+
+  @override
+  bool shouldRepaint(_OpticalCapsuleRimPainter oldDelegate) =>
+      oldDelegate.radius != radius ||
+      oldDelegate.isDark != isDark ||
+      oldDelegate.focused != focused ||
+      oldDelegate.accent != accent ||
+      oldDelegate.borderFallback != borderFallback;
 }
 
 String _formatDuration(Duration d) {

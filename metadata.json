@@ -1,0 +1,10 @@
+{
+  "name": "Live Assistant",
+  "description": "Conversation vocale temps réel avec Google Gemini Live, directement depuis votre appareil.",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

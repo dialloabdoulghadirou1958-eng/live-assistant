@@ -1,6 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:flutter/foundation.dart' show ChangeNotifier, kIsWeb;
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
@@ -95,6 +96,8 @@ class UserSettings extends ChangeNotifier {
   bool _speakerphoneEnabled = true;
   bool _webBrowserSpeakerFix = true;
   NetworkDataProfile _dataProfile = NetworkDataProfile.balanced;
+  bool _serverBackendConfigured = false;
+  Uri? _serverBackendBaseUri;
 
   String? get apiKey => _apiKey;
 
@@ -110,6 +113,18 @@ class UserSettings extends ChangeNotifier {
   /// True when an external HTTPS backend URL is configured via dart-define.
   bool get hasRemoteBackend =>
       remoteBackendUrlFromEnvironment.trim().isNotEmpty;
+
+  /// True when the hosting server exposes `/api/live/*` configured with
+  /// `process.env.GEMINI_API_KEY` (zero browser-side API key exposure).
+  bool get serverBackendConfigured => _serverBackendConfigured;
+
+  /// Same-origin backend base URI (e.g. `https://<host>/api/live`) on Web.
+  Uri? get serverBackendBaseUri => _serverBackendBaseUri;
+
+  /// True when the app can start Live sessions immediately (either via the
+  /// server backend, a dart-define backend URL, or a stored personal key).
+  bool get isReady =>
+      _serverBackendConfigured || hasRemoteBackend || hasApiKey;
 
   bool get hasApiKey => effectiveApiKey != null && effectiveApiKey!.isNotEmpty;
   bool get loaded => _loaded;
@@ -175,8 +190,31 @@ class UserSettings extends ChangeNotifier {
       (p) => p.name == rawDataProfile,
       orElse: () => NetworkDataProfile.balanced,
     );
+    if (kIsWeb) {
+      await _probeServerBackend();
+    }
     _loaded = true;
     notifyListeners();
+  }
+
+  Future<void> _probeServerBackend() async {
+    final base = Uri.base.replace(path: '/api/live', query: '', fragment: '');
+    _serverBackendBaseUri = base;
+    try {
+      final statusUri = base.replace(path: '/api/live/status');
+      final response = await http
+          .get(statusUri, headers: {'Accept': 'application/json'})
+          .timeout(const Duration(seconds: 4));
+      if (response.statusCode == 200) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          _serverBackendConfigured = decoded['configured'] == true;
+        }
+      }
+    } on Exception {
+      // Static-only hosting fallback; keeps existing manual key setup screen.
+      _serverBackendConfigured = false;
+    }
   }
 
   Future<void> setApiKey(String? key) async {
@@ -279,15 +317,35 @@ class UserSettings extends ChangeNotifier {
   }
 }
 
-/// Validates a Gemini API key with a REAL request against the official
-/// Generative Language API (list models). No fake checks: a key is valid
-/// only if Google answers 200.
+/// Validates a Gemini API key with a REAL request against the Generative
+/// Language API (list models). On Web, always routes through the server proxy
+/// (`/api/live/validate`) so the browser never calls Google APIs directly.
 class GeminiKeyValidator {
   static const _endpoint =
       'https://generativelanguage.googleapis.com/v1beta/models';
 
   static Future<bool> validate(String apiKey) async {
     try {
+      if (kIsWeb) {
+        final proxyUri = Uri.base.replace(
+          path: '/api/live/validate',
+          query: '',
+          fragment: '',
+        );
+        final response = await http
+            .post(
+              proxyUri,
+              headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+              },
+              body: jsonEncode({'apiKey': apiKey}),
+            )
+            .timeout(const Duration(seconds: 15));
+        if (response.statusCode != 200) return false;
+        final decoded = jsonDecode(response.body);
+        return decoded is Map<String, dynamic> && decoded['ok'] == true;
+      }
       // Header transport (not ?key=... in the URL) so the key never
       // lands in request logs or exception messages.
       final response = await http

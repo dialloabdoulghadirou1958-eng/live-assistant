@@ -26,6 +26,9 @@ WsChannelConnector createConnector({
       headers: headers,
       compression: compression,
     );
+    // Keep mobile 4G/5G carrier NAT mappings alive and detect dead half-open
+    // TCP sockets proactively instead of failing on the next spoken syllable.
+    ws.pingInterval = const Duration(seconds: 20);
     onNegotiated?.call(
       requested: policy.requestedExtensionHeader,
       accepted: ws.extensions,

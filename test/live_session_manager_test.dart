@@ -299,6 +299,58 @@ void main() {
       expect(audio.micStarted, isFalse);
     });
   });
+
+  group('WebSocket close classification & redaction', () {
+    test('keeps transient mobile drops retryable and stops fatal errors', () {
+      // Transient (must keep auto-reconnecting on Android Wi-Fi/4G drops)
+      expect(isNonRetryableWsClose(1001, 'Going away'), isFalse);
+      expect(isNonRetryableWsClose(1006, 'Abnormal closure'), isFalse);
+      expect(isNonRetryableWsClose(1011, 'Internal server error'), isFalse);
+      expect(isNonRetryableWsClose(1012, 'Service restart'), isFalse);
+      expect(isNonRetryableWsClose(1013, 'Try again later'), isFalse);
+      expect(isNonRetryableWsClose(1014, 'Bad gateway'), isFalse);
+      expect(isNonRetryableWsClose(1000, 'Normal'), isFalse);
+      expect(isNonRetryableWsClose(null, null), isFalse);
+
+      // Fatal / config errors (must not loop)
+      expect(isNonRetryableWsClose(1002, 'Protocol error'), isTrue);
+      expect(isNonRetryableWsClose(1003, 'Unsupported data'), isTrue);
+      expect(isNonRetryableWsClose(1007, 'Invalid argument'), isTrue);
+      expect(isNonRetryableWsClose(1008, 'Policy violation'), isTrue);
+      expect(isNonRetryableWsClose(4001, 'Custom fatal'), isTrue);
+      expect(
+        isNonRetryableWsClose(1011, 'GEMINI_API_KEY not configured on server'),
+        isTrue,
+      );
+      expect(isNonRetryableWsClose(1011, 'Upstream HTTP 403'), isTrue);
+      expect(isNonRetryableWsClose(1011, 'Quota exceeded'), isTrue);
+    });
+
+    test('formats clear messages and redacts sensitive secrets', () {
+      expect(
+        formatWsCloseMessage(1007, 'Invalid field foo'),
+        contains('code 1007'),
+      );
+      expect(
+        formatWsCloseMessage(1008, 'Model not found'),
+        contains('code 1008'),
+      );
+      expect(
+        formatWsCloseMessage(1011, 'GEMINI_API_KEY not configured on server'),
+        contains('GEMINI_API_KEY'),
+      );
+
+      final redacted = formatWsCloseMessage(
+        1008,
+        'Rejected key=AIzaSySecret1234567890abcdef and ?access_token=tok999 '
+            'auth_tokens/ephem_abc',
+      );
+      expect(redacted, isNot(contains('AIzaSySecret1234567890abcdef')));
+      expect(redacted, isNot(contains('tok999')));
+      expect(redacted, isNot(contains('ephem_abc')));
+      expect(redacted, contains('[REDACTED]'));
+    });
+  });
 }
 
 class _DelayedPermissionAudio extends FakeLiveAudioService {
