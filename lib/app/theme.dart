@@ -5,6 +5,7 @@ import 'motion.dart';
 /// Bundled font families (SIL Open Font License — see assets/fonts/OFL-*.txt).
 abstract final class AppFonts {
   static const display = 'InstrumentSerif';
+  static const editorial = 'CormorantGaramond';
   static const sans = 'PlusJakartaSans';
 }
 
