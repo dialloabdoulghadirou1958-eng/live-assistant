@@ -10,6 +10,8 @@ import 'package:jumia/services/live_audio_service.dart';
 import 'package:jumia/services/live_session_manager.dart';
 import 'package:jumia/services/reconnect_policy.dart';
 import 'package:jumia/services/user_settings.dart';
+import 'package:jumia/services/webrtc/gemini_connection_state.dart'
+    show LiveTransportMode;
 
 import 'fakes/fake_live_audio_service.dart';
 import 'fakes/in_memory_secure_store.dart';
@@ -42,6 +44,7 @@ void main() {
       store = InMemorySecureStore();
       settings = UserSettings(secureStore: store);
       await settings.load();
+      await settings.setTransportMode(LiveTransportMode.websocket);
       audio = FakeLiveAudioService();
       manager = LiveSessionManager(settings: settings, audio: audio);
       addTearDown(manager.dispose);
@@ -259,6 +262,7 @@ void main() {
       final settings = UserSettings(secureStore: InMemorySecureStore());
       await settings.load();
       await settings.setApiKey('test-key');
+      await settings.setTransportMode(LiveTransportMode.websocket);
       final audio = FakeLiveAudioService();
       final policy = JitteredReconnectPolicy(maxAttempts: 4, jitterRatio: 0.0);
       final manager = LiveSessionManager(
