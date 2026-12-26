@@ -9,6 +9,8 @@ import 'package:jumia/services/live_session_manager.dart';
 import 'package:jumia/services/network_profile.dart';
 import 'package:jumia/services/user_settings.dart';
 import 'package:jumia/services/webrtc/gemini_diagnostics.dart';
+import 'package:jumia/services/webrtc/gemini_connection_state.dart'
+    show LiveTransportMode;
 import 'package:jumia/services/webrtc/gemini_webrtc_engine.dart';
 import 'package:jumia/services/webrtc/gemini_webrtc_transport.dart';
 import 'package:jumia/services/webrtc/local_gemini_backend.dart';
@@ -214,6 +216,7 @@ void main() {
       () async {
         final settings = UserSettings(secureStore: InMemorySecureStore());
         await settings.load();
+        await settings.setTransportMode(LiveTransportMode.webrtc);
         final audio = FakeLiveAudioService();
         final diagnostics = GeminiDiagnostics();
         final backend = LocalGeminiBackend(
@@ -267,6 +270,7 @@ void main() {
         final settings = UserSettings(secureStore: InMemorySecureStore());
         await settings.load();
         await settings.setApiKey('dev-key');
+        await settings.setTransportMode(LiveTransportMode.websocket);
         final audio = FakeLiveAudioService()..permissionGranted = false;
         final manager = LiveSessionManager(settings: settings, audio: audio);
 
