@@ -247,7 +247,7 @@ class GeminiDiagnosticsSnapshot {
   final String? wsExtensionsNegotiated;
 
   static const empty = GeminiDiagnosticsSnapshot(
-    transportMode: LiveTransportMode.websocket,
+    transportMode: LiveTransportMode.livekit,
     backendKindLabel: 'En mémoire (local)',
     backendStatus: BackendStatus.stopped,
     interactionStatus: InteractionStatus.idle,

@@ -45,6 +45,7 @@ class LiveKitSessionConnectRequest {
     required this.speakerphoneEnabled,
     required this.useVoiceProcessing,
     this.enableMicrophone = true,
+    this.agentDeployment,
   });
 
   final String model;
@@ -62,6 +63,10 @@ class LiveKitSessionConnectRequest {
   final bool speakerphoneEnabled;
   final bool useVoiceProcessing;
   final bool enableMicrophone;
+
+  /// Optional LiveKit agent deployment target. Leave null/empty to target the
+  /// existing `production` deployment on LiveKit Cloud.
+  final String? agentDeployment;
 
   Map<String, dynamic> toAgentMetadataJson() => <String, dynamic>{
     'model': model,

@@ -3,7 +3,6 @@ import 'package:flutter/services.dart'
 import 'package:material_ui/material_ui.dart';
 
 import 'app/theme.dart';
-import 'screens/api_key_setup_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'services/audio_service.dart';
@@ -15,18 +14,34 @@ import 'services/user_settings.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  // Une conversation vocale est une expérience portrait : on verrouille
-  // l'orientation pour éviter de couper le micro/pied de lecture lors d'une
-  // rotation accidentelle.
-  await SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-    DeviceOrientation.portraitDown,
-  ]);
+  try {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  } catch (_) {}
+  try {
+    // Une conversation vocale est une expérience portrait : on verrouille
+    // l'orientation pour éviter de couper le micro/pied de lecture lors d'une
+    // rotation accidentelle.
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+    ]);
+  } catch (_) {}
+
   final secureStore = FlutterSecureStore();
   final settings = UserSettings(secureStore: secureStore);
   final historyStore = ConversationHistoryStore(secureStore: secureStore);
-  await Future.wait([settings.load(), historyStore.load()]);
+
+  try {
+    await Future.wait([
+      settings.load(),
+      historyStore.load(),
+    ]).timeout(const Duration(milliseconds: 2600));
+  } catch (_) {
+    // Bounded startup: if IndexedDB or network probe takes longer than 2.6s,
+    // continue to runApp immediately. UserSettings and history will finish
+    // loading in background and notifyListeners() will refresh the UI.
+  }
+
   runApp(LiveAssistantApp(settings: settings, historyStore: historyStore));
 }
 
@@ -101,9 +116,7 @@ class _LiveAssistantAppState extends State<LiveAssistantApp> {
               ),
             );
           },
-          home: !widget.settings.isReady
-              ? ApiKeySetupScreen(settings: widget.settings)
-              : HomeScreen(manager: _manager, settings: widget.settings),
+          home: HomeScreen(manager: _manager, settings: widget.settings),
           routes: {
             // Named route kept for deep-testing convenience.
             'settings': (_) =>

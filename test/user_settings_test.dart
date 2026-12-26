@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jumia/services/user_settings.dart';
+import 'package:jumia/services/webrtc/gemini_connection_state.dart'
+    show LiveTransportMode;
 
 import 'fakes/in_memory_secure_store.dart';
 
@@ -108,6 +110,59 @@ void main() {
       expect(settings.systemInstruction, UserSettings.defaultSystemInstruction);
       await settings.setSystemInstruction('Réponds toujours en rimes.');
       expect(settings.systemInstruction, 'Réponds toujours en rimes.');
+    });
+
+    test('defaults to LiveKit WebRTC on fresh installs', () async {
+      await settings.load();
+      expect(settings.transportMode, LiveTransportMode.livekit);
+    });
+
+    test('preserves explicitly saved transport preference across reload', () async {
+      await store.write('gemini_transport_mode', 'websocket');
+      final reloaded = UserSettings(secureStore: store);
+      await reloaded.load();
+      expect(reloaded.transportMode, LiveTransportMode.websocket);
+      expect(await store.read('gemini_transport_mode_explicit'), 'true');
+
+      await reloaded.setTransportMode(LiveTransportMode.webrtc);
+      final reloadedAgain = UserSettings(secureStore: store);
+      await reloadedAgain.load();
+      expect(reloadedAgain.transportMode, LiveTransportMode.webrtc);
+    });
+
+    test('falls back to LiveKit WebRTC when saved transport is unknown', () async {
+      await store.write('gemini_transport_mode', 'legacy_unknown');
+      final reloaded = UserSettings(secureStore: store);
+      await reloaded.load();
+      expect(reloaded.transportMode, LiveTransportMode.livekit);
+    });
+
+    test('defaults LiveKit token provisioning to DevelopmentTokenSource without endpoint dependency', () async {
+      await settings.load();
+      expect(
+        settings.livekitTokenSourceMode,
+        LiveKitTokenSourceMode.developmentServer,
+      );
+      expect(
+        settings.effectiveLivekitDevTokenServerId,
+        UserSettings.defaultDevTokenServerId,
+      );
+      expect(settings.hasLiveKitTokenConfiguration, isTrue);
+
+      await settings.setLivekitTokenEndpointUrl(
+        'https://legacy.example.com/api/livekit/token',
+      );
+      expect(
+        settings.effectiveLivekitDevTokenServerId,
+        UserSettings.defaultDevTokenServerId,
+      );
+
+      await settings.setLivekitDevTokenServerId('override-token-server-id');
+      expect(
+        settings.effectiveLivekitDevTokenServerId,
+        'override-token-server-id',
+      );
+      expect(settings.hasLiveKitTokenConfiguration, isTrue);
     });
   });
 }

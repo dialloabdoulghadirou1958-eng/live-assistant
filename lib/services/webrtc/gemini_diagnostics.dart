@@ -8,7 +8,7 @@ import 'gemini_connection_state.dart';
 class GeminiDiagnostics extends ChangeNotifier {
   static const int _maxRecentErrors = 5;
 
-  LiveTransportMode _transportMode = LiveTransportMode.websocket;
+  LiveTransportMode _transportMode = LiveTransportMode.livekit;
   String _backendKindLabel = 'En mémoire (local)';
   BackendStatus _backendStatus = BackendStatus.stopped;
   InteractionStatus _interactionStatus = InteractionStatus.idle;

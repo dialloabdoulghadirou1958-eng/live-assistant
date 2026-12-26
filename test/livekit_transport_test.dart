@@ -96,6 +96,19 @@ class _FakeLiveKitRoomEngine implements LiveKitRoomEngine {
   }
 }
 
+class _SlowStatsLiveKitRoomEngine extends _FakeLiveKitRoomEngine {
+  _SlowStatsLiveKitRoomEngine(this._statsGate);
+
+  final Completer<LiveKitRtpStatsSnapshot?> _statsGate;
+  int statsCalls = 0;
+
+  @override
+  Future<LiveKitRtpStatsSnapshot?> collectRtpStats() {
+    statsCalls++;
+    return _statsGate.future;
+  }
+}
+
 void main() {
   group('LiveKitModelCatalog', () {
     test('accepts exclusively gemini-4-live and gemini-3.8-live', () {
@@ -158,9 +171,9 @@ void main() {
         language: 'fr-FR',
         systemInstruction: 'Sois clair.',
         agentName: LiveKitModelCatalog.defaultAgentName,
-        tokenSourceMode: LiveKitTokenSourceMode.customEndpoint,
-        tokenEndpointUrl: 'https://live.example.com/api/livekit/token',
-        devTokenServerId: '',
+        tokenSourceMode: LiveKitTokenSourceMode.developmentServer,
+        tokenEndpointUrl: '',
+        devTokenServerId: 'test-dev-token-server-id',
         dataProfile: NetworkDataProfile.balanced,
         speakerphoneEnabled: true,
         useVoiceProcessing: true,
@@ -169,6 +182,12 @@ void main() {
       expect(err, isNull);
       expect(transport.isConnected, isTrue);
       expect(engine.lastRequest?.model, 'gemini-4-live');
+      expect(
+        engine.lastRequest?.tokenSourceMode,
+        LiveKitTokenSourceMode.developmentServer,
+      );
+      expect(engine.lastRequest?.tokenEndpointUrl, isEmpty);
+      expect(engine.lastRequest?.agentDeployment, isNull);
       expect(
         engine.lastRequest?.agentName,
         LiveKitModelCatalog.defaultAgentName,
@@ -187,6 +206,14 @@ void main() {
       expect(transport.isModelSpeaking, isTrue);
 
       engine.emit(const LiveKitAgentStateChanged(LiveKitAgentState.listening));
+      await Future<void>.delayed(Duration.zero);
+      // Normal end-of-turn (agent stops speaking while user is silent) must
+      // NOT emit a false barge-in interruption pulse.
+      expect(interruptionCount, 0);
+
+      // Genuine barge-in: user starts speaking while agent is speaking.
+      engine.emit(const LiveKitAgentStateChanged(LiveKitAgentState.speaking));
+      engine.emit(const LiveKitSpeakingUpdated(isUser: true, speaking: true));
       await Future<void>.delayed(Duration.zero);
       expect(interruptionCount, 1);
 
@@ -240,23 +267,65 @@ void main() {
       expect(transport.transcripts.last.text, 'Question texte');
     });
 
-    test('rejects insecure non-localhost HTTP token endpoint', () async {
+    test('rejects missing Development Token Server ID', () async {
       final err = await transport.connect(
         model: 'gemini-4-live',
         voice: 'Puck',
         language: 'fr-FR',
         systemInstruction: 'Test',
         agentName: LiveKitModelCatalog.defaultAgentName,
-        tokenSourceMode: LiveKitTokenSourceMode.customEndpoint,
-        tokenEndpointUrl: 'http://example.com/api/livekit/token',
-        devTokenServerId: '',
+        tokenSourceMode: LiveKitTokenSourceMode.developmentServer,
+        tokenEndpointUrl: '',
+        devTokenServerId: '   ',
         dataProfile: NetworkDataProfile.balanced,
         speakerphoneEnabled: true,
         useVoiceProcessing: true,
       );
 
-      expect(err, contains('HTTPS'));
+      expect(err, contains('Development Token Server'));
       expect(transport.isConnected, isFalse);
+      expect(engine.lastRequest, isNull);
+    });
+
+    test('generates unique roomName and participantIdentity per session', () async {
+      await transport.connect(
+        model: 'gemini-4-live',
+        voice: 'Puck',
+        language: 'fr-FR',
+        systemInstruction: 'Test',
+        agentName: LiveKitModelCatalog.defaultAgentName,
+        tokenSourceMode: LiveKitTokenSourceMode.developmentServer,
+        tokenEndpointUrl: '',
+        devTokenServerId: 'test-dev-token-server-id',
+        dataProfile: NetworkDataProfile.balanced,
+        speakerphoneEnabled: true,
+        useVoiceProcessing: true,
+      );
+      final firstRoom = engine.lastRequest?.roomName;
+      final firstIdentity = engine.lastRequest?.participantIdentity;
+
+      await transport.connect(
+        model: 'gemini-3.8-live',
+        voice: 'Puck',
+        language: 'fr-FR',
+        systemInstruction: 'Test 2',
+        agentName: LiveKitModelCatalog.defaultAgentName,
+        tokenSourceMode: LiveKitTokenSourceMode.developmentServer,
+        tokenEndpointUrl: '',
+        devTokenServerId: 'test-dev-token-server-id',
+        dataProfile: NetworkDataProfile.balanced,
+        speakerphoneEnabled: true,
+        useVoiceProcessing: true,
+      );
+      final secondRoom = engine.lastRequest?.roomName;
+      final secondIdentity = engine.lastRequest?.participantIdentity;
+
+      expect(firstRoom, isNotNull);
+      expect(secondRoom, isNotNull);
+      expect(firstRoom, isNot(equals(secondRoom)));
+      expect(firstIdentity, isNot(equals(secondIdentity)));
+      expect(engine.lastRequest?.model, 'gemini-3.8-live');
+      expect(engine.lastRequest?.toAgentMetadataJson()['model'], 'gemini-3.8-live');
     });
 
     test('triggers fatal error when agent fails to join before timeout', () async {
@@ -266,9 +335,9 @@ void main() {
         language: 'fr-FR',
         systemInstruction: 'Test',
         agentName: LiveKitModelCatalog.defaultAgentName,
-        tokenSourceMode: LiveKitTokenSourceMode.customEndpoint,
-        tokenEndpointUrl: 'https://live.example.com/api/livekit/token',
-        devTokenServerId: '',
+        tokenSourceMode: LiveKitTokenSourceMode.developmentServer,
+        tokenEndpointUrl: '',
+        devTokenServerId: 'test-dev-token-server-id',
         dataProfile: NetworkDataProfile.balanced,
         speakerphoneEnabled: true,
         useVoiceProcessing: true,
@@ -289,9 +358,9 @@ void main() {
         language: 'fr-FR',
         systemInstruction: 'Test',
         agentName: LiveKitModelCatalog.defaultAgentName,
-        tokenSourceMode: LiveKitTokenSourceMode.customEndpoint,
-        tokenEndpointUrl: 'https://live.example.com/api/livekit/token',
-        devTokenServerId: '',
+        tokenSourceMode: LiveKitTokenSourceMode.developmentServer,
+        tokenEndpointUrl: '',
+        devTokenServerId: 'test-dev-token-server-id',
         dataProfile: NetworkDataProfile.balanced,
         speakerphoneEnabled: true,
         useVoiceProcessing: true,
@@ -308,6 +377,35 @@ void main() {
       expect(fatalErrors.single, 'GOOGLE_API_KEY manquante (CONFIG_ERROR)');
       expect(engine.disconnectCalls, greaterThanOrEqualTo(1));
     });
+
+    test('prevents overlapping collectRtpStats calls while slow poll runs', () async {
+      final gate = Completer<LiveKitRtpStatsSnapshot?>();
+      final slowEngine = _SlowStatsLiveKitRoomEngine(gate);
+      final slowTransport = LiveKitTransport(
+        engine: slowEngine,
+        diagnostics: diagnostics,
+      );
+      addTearDown(slowTransport.dispose);
+
+      await slowTransport.connect(
+        model: 'gemini-4-live',
+        voice: 'Puck',
+        language: 'fr-FR',
+        systemInstruction: 'Test',
+        agentName: LiveKitModelCatalog.defaultAgentName,
+        tokenSourceMode: LiveKitTokenSourceMode.developmentServer,
+        tokenEndpointUrl: '',
+        devTokenServerId: 'test-dev-token-server-id',
+        dataProfile: NetworkDataProfile.balanced,
+        speakerphoneEnabled: true,
+        useVoiceProcessing: true,
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 2200));
+      expect(slowEngine.statsCalls, 1);
+      gate.complete(null);
+      await Future<void>.delayed(Duration.zero);
+    });
   });
 
   group('LiveSessionManager with LiveKit', () {
@@ -319,11 +417,9 @@ void main() {
         await settings.load();
         await settings.setTransportMode(LiveTransportMode.livekit);
         await settings.setLivekitTokenSourceMode(
-          LiveKitTokenSourceMode.customEndpoint,
+          LiveKitTokenSourceMode.developmentServer,
         );
-        await settings.setLivekitTokenEndpointUrl(
-          'https://live.example.com/api/livekit/token',
-        );
+        await settings.setLivekitDevTokenServerId('test-dev-token-server-id');
 
         final audio = FakeLiveAudioService();
         final engine = _FakeLiveKitRoomEngine();
@@ -357,11 +453,9 @@ void main() {
         await settings.load();
         await settings.setTransportMode(LiveTransportMode.livekit);
         await settings.setLivekitTokenSourceMode(
-          LiveKitTokenSourceMode.customEndpoint,
+          LiveKitTokenSourceMode.developmentServer,
         );
-        await settings.setLivekitTokenEndpointUrl(
-          'https://live.example.com/api/livekit/token',
-        );
+        await settings.setLivekitDevTokenServerId('test-dev-token-server-id');
 
         final audio = FakeLiveAudioService()
           ..permissionGranted = false
@@ -401,11 +495,9 @@ void main() {
         await settings.load();
         await settings.setTransportMode(LiveTransportMode.livekit);
         await settings.setLivekitTokenSourceMode(
-          LiveKitTokenSourceMode.customEndpoint,
+          LiveKitTokenSourceMode.developmentServer,
         );
-        await settings.setLivekitTokenEndpointUrl(
-          'https://live.example.com/api/livekit/token',
-        );
+        await settings.setLivekitDevTokenServerId('test-dev-token-server-id');
 
         final audio = FakeLiveAudioService()..permissionGranted = false;
         final engine = _FakeLiveKitRoomEngine();

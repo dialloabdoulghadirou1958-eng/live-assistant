@@ -79,3 +79,38 @@ double pcmAmplitude(Uint8List pcm) {
   final rms = math.sqrt(sumSquares / sampleCount);
   return (rms * 4).clamp(0.0, 1.0);
 }
+
+/// Maintains strict 16-bit (`s16le`) sample alignment across arbitrary network
+/// chunk boundaries by carrying over a single trailing odd byte to the next
+/// chunk instead of misaligning every subsequent sample.
+class Pcm16ByteAligner {
+  int? _pendingByte;
+
+  Uint8List align(Uint8List chunk) {
+    final carry = _pendingByte;
+    if (carry == null && chunk.length.isEven) {
+      return chunk;
+    }
+    if (chunk.isEmpty) {
+      return Uint8List(0);
+    }
+    final total = chunk.length + (carry == null ? 0 : 1);
+    final alignedLen = total & ~1;
+    final hasNewCarry = total.isOdd;
+    final out = alignedLen == 0 ? Uint8List(0) : Uint8List(alignedLen);
+    var writeIdx = 0;
+    if (carry != null && alignedLen > 0) {
+      out[writeIdx++] = carry;
+    }
+    final copyFromChunk = alignedLen - writeIdx;
+    if (copyFromChunk > 0) {
+      out.setRange(writeIdx, alignedLen, chunk, 0);
+    }
+    _pendingByte = hasNewCarry ? chunk[chunk.length - 1] : null;
+    return out;
+  }
+
+  void reset() {
+    _pendingByte = null;
+  }
+}

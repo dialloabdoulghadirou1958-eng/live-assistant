@@ -67,6 +67,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
   Completer<void>? _connectedCompleter;
   Timer? _reconnectTimer;
   Timer? _statsTimer;
+  Timer? _transcriptNotifyTimer;
   Stopwatch? _connectClock;
   final BandwidthMeter _bandwidthMeter = BandwidthMeter(isEstimated: false);
   final AdaptiveBitrateController _abr;
@@ -576,7 +577,25 @@ class GeminiWebRTCTransport extends ChangeNotifier {
         LiveTranscriptItem(role: role, text: text, timestamp: DateTime.now()),
       );
     }
-    notifyListeners();
+    _scheduleTranscriptNotify();
+  }
+
+  void _scheduleTranscriptNotify() {
+    if (_disposed || _transcriptNotifyTimer != null) return;
+    _transcriptNotifyTimer = Timer(const Duration(milliseconds: 60), () {
+      _transcriptNotifyTimer = null;
+      if (!_disposed) {
+        notifyListeners();
+      }
+    });
+  }
+
+  void _flushTranscriptNotify() {
+    _transcriptNotifyTimer?.cancel();
+    _transcriptNotifyTimer = null;
+    if (!_disposed) {
+      notifyListeners();
+    }
   }
 
   void _scheduleReconnect(int gen, {required bool forceNewInteraction}) {
@@ -756,7 +775,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     _openTranscriptStreams.clear();
     _activeModelText = '';
     _activeUserText = '';
-    notifyListeners();
+    _flushTranscriptNotify();
   }
 
   /// Closes the peer connection, tracks, DataChannel, and optionally revokes
@@ -766,6 +785,8 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     _isClosing = true;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _transcriptNotifyTimer?.cancel();
+    _transcriptNotifyTimer = null;
     _stopStatsPolling();
     _isConnected = false;
     _isReconnecting = false;
@@ -807,6 +828,8 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     _generation++;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _transcriptNotifyTimer?.cancel();
+    _transcriptNotifyTimer = null;
     _stopStatsPolling();
     _openTranscriptStreams.clear();
     final engine = _engine;

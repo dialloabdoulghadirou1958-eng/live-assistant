@@ -1,0 +1,22 @@
+FROM node:22-alpine AS runtime
+
+ENV NODE_ENV=production
+ENV HOST=0.0.0.0
+ENV PORT=8080
+
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+
+WORKDIR /app
+
+COPY package.json ./
+COPY serve-flutter.mjs livekit_token_helper.mjs ./
+# Copy pre-built Flutter web bundle if serving web + token API together
+COPY build/web ./build/web
+
+RUN npm install --omit=dev --no-audit --no-fund && chown -R appuser:appgroup /app
+
+USER appuser
+
+EXPOSE 8080
+
+CMD ["node", "serve-flutter.mjs"]

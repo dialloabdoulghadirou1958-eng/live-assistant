@@ -5,7 +5,9 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.TrafficStats
 import android.os.Build
+import android.os.Process
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -13,14 +15,16 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     companion object {
         private const val AUDIO_ROUTE_CHANNEL = "live_assistant/audio_route"
+        private const val NETWORK_STATS_CHANNEL = "live_assistant/network_stats"
     }
 
     private var focusRequest: AudioFocusRequest? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
+            messenger,
             AUDIO_ROUTE_CHANNEL,
         ).setMethodCallHandler { call, result ->
             when (call.method) {
@@ -34,6 +38,33 @@ class MainActivity : FlutterActivity() {
                 "clearVoiceRoute" -> {
                     clearVoiceRoute()
                     result.success(null)
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            messenger,
+            NETWORK_STATS_CHANNEL,
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getUidByteCounters" -> {
+                    val uid = Process.myUid()
+                    val rxBytes = TrafficStats.getUidRxBytes(uid)
+                    val txBytes = TrafficStats.getUidTxBytes(uid)
+                    val unsupported = TrafficStats.UNSUPPORTED.toLong()
+                    val supported = rxBytes != unsupported && txBytes != unsupported &&
+                        rxBytes >= 0L && txBytes >= 0L
+                    result.success(
+                        mapOf(
+                            "uid" to uid,
+                            "rxBytes" to if (supported) rxBytes else -1L,
+                            "txBytes" to if (supported) txBytes else -1L,
+                            "supported" to supported,
+                            "source" to "TrafficStats.UID",
+                        ),
+                    )
                 }
 
                 else -> result.notImplemented()

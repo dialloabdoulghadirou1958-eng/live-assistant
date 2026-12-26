@@ -260,7 +260,7 @@ class LiveSessionManager extends ChangeNotifier {
   NetworkDataProfile _lastDataProfile;
 
   static String _livekitConfigSignature(UserSettings s) =>
-      '${s.livekitTokenSourceMode.name}|${s.effectiveLivekitTokenEndpointUrl}|'
+      '${LiveKitTokenSourceMode.developmentServer.name}|'
       '${s.effectiveLivekitDevTokenServerId}|${s.livekitAgentName}';
   bool _activeMicVoiceProcessing = true;
   int _keyGeneration = 0;
@@ -278,9 +278,12 @@ class LiveSessionManager extends ChangeNotifier {
   String? _lastCloseReason;
   String? _lastCloseErrorMessage;
   int? _lastSignature;
+  int? _lastLivekitSignature;
+  int? _lastWebRtcSignature;
 
   String? _activeConversationId;
   DateTime? _activeConversationCreatedAt;
+  Timer? _historySyncTimer;
   Timer? _historyFlushTimer;
   int _conversationCounter = 0;
 
@@ -820,8 +823,8 @@ class LiveSessionManager extends ChangeNotifier {
         language: settings_.language,
         systemInstruction: settings_.systemInstruction,
         agentName: settings_.livekitAgentName,
-        tokenSourceMode: settings_.livekitTokenSourceMode,
-        tokenEndpointUrl: settings_.effectiveLivekitTokenEndpointUrl,
+        tokenSourceMode: LiveKitTokenSourceMode.developmentServer,
+        tokenEndpointUrl: '',
         devTokenServerId: settings_.effectiveLivekitDevTokenServerId,
         dataProfile: settings_.dataProfile,
         speakerphoneEnabled: settings_.speakerphoneEnabled,
@@ -846,8 +849,8 @@ class LiveSessionManager extends ChangeNotifier {
           language: settings_.language,
           systemInstruction: settings_.systemInstruction,
           agentName: settings_.livekitAgentName,
-          tokenSourceMode: settings_.livekitTokenSourceMode,
-          tokenEndpointUrl: settings_.effectiveLivekitTokenEndpointUrl,
+          tokenSourceMode: LiveKitTokenSourceMode.developmentServer,
+          tokenEndpointUrl: '',
           devTokenServerId: settings_.effectiveLivekitDevTokenServerId,
           dataProfile: settings_.dataProfile,
           speakerphoneEnabled: settings_.speakerphoneEnabled,
@@ -1410,16 +1413,11 @@ class LiveSessionManager extends ChangeNotifier {
     if (settings_.transportMode != LiveTransportMode.livekit || _isStopping) {
       return;
     }
-    if (_livekit.transcripts.isNotEmpty) {
-      unawaited(_syncCurrentConversationToHistory(flushNow: false));
-    }
     if (_livekit.isReconnecting &&
         _uiState != LiveSessionUiState.disconnected &&
         _uiState != LiveSessionUiState.error) {
-      _setUiState(LiveSessionUiState.reconnecting);
-      return;
-    }
-    if (_livekit.isConnected && _uiState != LiveSessionUiState.error) {
+      _uiState = LiveSessionUiState.reconnecting;
+    } else if (_livekit.isConnected && _uiState != LiveSessionUiState.error) {
       final mapped = switch (_livekit.agentState) {
         LiveKitAgentState.speaking => LiveSessionUiState.modelSpeaking,
         LiveKitAgentState.thinking => LiveSessionUiState.thinking,
@@ -1427,23 +1425,35 @@ class LiveSessionManager extends ChangeNotifier {
         LiveKitAgentState.initializing ||
         LiveKitAgentState.idle => LiveSessionUiState.listening,
       };
-      if (_uiState != mapped) {
-        _setUiState(mapped);
-      } else {
-        notifyListeners();
-      }
-      return;
-    }
-    if (!_livekit.isConnected &&
+      _uiState = mapped;
+    } else if (!_livekit.isConnected &&
         !_livekit.isReconnecting &&
         (_uiState == LiveSessionUiState.listening ||
             _uiState == LiveSessionUiState.thinking ||
             _uiState == LiveSessionUiState.modelSpeaking ||
             _uiState == LiveSessionUiState.reconnecting)) {
-      _setUiState(LiveSessionUiState.disconnected);
-      return;
+      _uiState = LiveSessionUiState.disconnected;
     }
-    notifyListeners();
+
+    final items = _livekit.transcripts;
+    final last = items.isEmpty ? null : items.last;
+    final signature = Object.hash(
+      _uiState,
+      _livekit.isConnected,
+      _livekit.isReconnecting,
+      _livekit.reconnectAttempt,
+      _livekit.agentState,
+      items.length,
+      last?.role,
+      last?.text,
+    );
+    if (signature != _lastLivekitSignature) {
+      _lastLivekitSignature = signature;
+      if (items.isNotEmpty) {
+        unawaited(_syncCurrentConversationToHistory(flushNow: false));
+      }
+      notifyListeners();
+    }
   }
 
   void _onLiveKitFatalError(String message) {
@@ -1461,25 +1471,39 @@ class LiveSessionManager extends ChangeNotifier {
     if (settings_.transportMode != LiveTransportMode.webrtc || _isStopping) {
       return;
     }
-    if (_webrtc.transcripts.isNotEmpty) {
-      unawaited(_syncCurrentConversationToHistory(flushNow: false));
-    }
     if (_webrtc.isReconnecting &&
         _uiState != LiveSessionUiState.disconnected &&
         _uiState != LiveSessionUiState.error) {
-      _setUiState(LiveSessionUiState.reconnecting);
+      _uiState = LiveSessionUiState.reconnecting;
     } else if (_webrtc.isConnected &&
         (_uiState == LiveSessionUiState.connecting ||
             _uiState == LiveSessionUiState.reconnecting)) {
-      _setUiState(LiveSessionUiState.listening);
+      _uiState = LiveSessionUiState.listening;
     } else if (!_webrtc.isConnected &&
         !_webrtc.isReconnecting &&
         (_uiState == LiveSessionUiState.listening ||
             _uiState == LiveSessionUiState.thinking ||
             _uiState == LiveSessionUiState.modelSpeaking ||
             _uiState == LiveSessionUiState.reconnecting)) {
-      _setUiState(LiveSessionUiState.disconnected);
-    } else {
+      _uiState = LiveSessionUiState.disconnected;
+    }
+
+    final items = _webrtc.transcripts;
+    final last = items.isEmpty ? null : items.last;
+    final signature = Object.hash(
+      _uiState,
+      _webrtc.isConnected,
+      _webrtc.isReconnecting,
+      _webrtc.reconnectAttempt,
+      items.length,
+      last?.role,
+      last?.text,
+    );
+    if (signature != _lastWebRtcSignature) {
+      _lastWebRtcSignature = signature;
+      if (items.isNotEmpty) {
+        unawaited(_syncCurrentConversationToHistory(flushNow: false));
+      }
       notifyListeners();
     }
   }
@@ -1624,6 +1648,30 @@ class LiveSessionManager extends ChangeNotifier {
   Future<void> _syncCurrentConversationToHistory({
     required bool flushNow,
   }) async {
+    if (transcripts.isEmpty) return;
+
+    if (!flushNow) {
+      // Debounce before cloning the full message list and deriving titles so
+      // rapid word-by-word streaming never causes main-thread GC spikes.
+      _historySyncTimer?.cancel();
+      _historySyncTimer = Timer(const Duration(milliseconds: 450), () {
+        _historySyncTimer = null;
+        if (_disposed) return;
+        unawaited(_writeCurrentConversationSnapshot(persist: true));
+      });
+      return;
+    }
+
+    _historySyncTimer?.cancel();
+    _historySyncTimer = null;
+    _historyFlushTimer?.cancel();
+    _historyFlushTimer = null;
+    await _writeCurrentConversationSnapshot(persist: true);
+  }
+
+  Future<void> _writeCurrentConversationSnapshot({
+    required bool persist,
+  }) async {
     final items = transcripts;
     if (items.isEmpty) return;
 
@@ -1648,16 +1696,7 @@ class LiveSessionManager extends ChangeNotifier {
       transport: settings_.transportMode.name,
       messages: List.unmodifiable(messages),
     );
-    await _history.saveRecord(record, persist: flushNow);
-    if (!flushNow) {
-      _historyFlushTimer?.cancel();
-      _historyFlushTimer = Timer(const Duration(milliseconds: 900), () {
-        unawaited(_history.flush());
-      });
-    } else {
-      _historyFlushTimer?.cancel();
-      _historyFlushTimer = null;
-    }
+    await _history.saveRecord(record, persist: persist);
   }
 
   void _setError(String? message) {
@@ -1689,6 +1728,8 @@ class LiveSessionManager extends ChangeNotifier {
     _sessionGeneration++;
     _isStarting = false;
     _isStopping = true;
+    _historySyncTimer?.cancel();
+    _historySyncTimer = null;
     _historyFlushTimer?.cancel();
     _historyFlushTimer = null;
     _stopWsStatsPolling();

@@ -1072,10 +1072,10 @@ class _FriendlyError {
         lower.contains('authentification') ||
         lower.contains('refusée')) {
       return const _FriendlyError(
-        title: 'Clé API à vérifier',
+        title: 'Connexion LiveKit à vérifier',
         subtitle:
-            'Ajoutez ou mettez à jour votre clé Gemini dans les paramètres.',
-        icon: Icons.key_rounded,
+            'Vérifiez le Token Server ID LiveKit Cloud dans les paramètres.',
+        icon: Icons.cloud_off_rounded,
         needsSettings: true,
       );
     }

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node serve-flutter.mjs",
     "start": "node serve-flutter.mjs",
+    "lint": "node --check serve-flutter.mjs",
     "build": "node -e \"import('node:fs').then(({existsSync})=>{if(!existsSync('build/web/index.html')){console.error('Missing build/web/index.html — run flutter build web first.');process.exit(1);}console.log('Verified build/web/index.html');})\""
   },
   "dependencies": {

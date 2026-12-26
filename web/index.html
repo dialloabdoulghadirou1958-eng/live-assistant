@@ -21,7 +21,9 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icons/Icon-192.png?v=20261223d">
 
   <title>Live Assistant</title>
-  <link rel="manifest" href="manifest.json?v=20261223d">
+  <link rel="manifest" href="manifest.json?v=20261225e">
+  <link rel="preload" href="flutter_bootstrap.js?v=20261225e" as="script">
+  <link rel="preload" href="canvaskit/canvaskit.wasm" as="fetch" type="application/wasm" crossorigin>
 
   <style>
     html, body {
@@ -122,14 +124,63 @@
         el.classList.add('hidden');
         setTimeout(function () {
           if (el.parentNode) el.parentNode.removeChild(el);
-        }, 280);
+        }, 320);
       }
+
       window.addEventListener('flutter-first-frame', dismissLoader, { once: true });
+      window.addEventListener('flutter-app-started', dismissLoader, { once: true });
+
+      function hasFlutterDom() {
+        return !!document.querySelector('flutter-view, flt-glass-pane, canvas, flt-semantics-placeholder');
+      }
+
+      var checkTimer = setInterval(function () {
+        if (hasFlutterDom()) {
+          dismissLoader();
+          clearInterval(checkTimer);
+        }
+      }, 350);
+
+      try {
+        var observer = new MutationObserver(function () {
+          if (hasFlutterDom()) {
+            dismissLoader();
+            observer.disconnect();
+          }
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      } catch (_) {}
+
+      var statusEl = document.getElementById('loading-status');
+      setTimeout(function () {
+        if (!removed && statusEl) statusEl.textContent = 'Chargement des modules Web…';
+      }, 1600);
+      setTimeout(function () {
+        if (!removed && statusEl) statusEl.textContent = 'Téléchargement de CanvasKit…';
+      }, 3800);
+      setTimeout(function () {
+        if (!removed && statusEl) statusEl.textContent = 'Démarrage de l’assistant…';
+      }, 6200);
+      setTimeout(function () {
+        if (!removed && statusEl) {
+          statusEl.innerHTML = 'Chargement en cours… <span style="display:block;margin-top:4px;font-size:11.5px;color:#2DD4BF;cursor:pointer" onclick="window.dispatchEvent(new CustomEvent(\'flutter-first-frame\'))">Touchez pour afficher</span>';
+        }
+        var loaderEl = document.getElementById('flutter-loader');
+        if (loaderEl) {
+          loaderEl.style.cursor = 'pointer';
+          loaderEl.addEventListener('click', dismissLoader);
+        }
+      }, 8500);
+
+      // Maximum safety dismiss: never leave the screen blocked past 12s if DOM elements exist
+      setTimeout(function () {
+        if (!removed) dismissLoader();
+      }, 12000);
     })();
   </script>
 
   <!-- flutter_soloud (web): required since plugin v5 to init the WASM engine -->
   <script src="assets/packages/flutter_soloud/web/init_soloud.js" defer></script>
-  <script src="flutter_bootstrap.js?v=20261223c" async></script>
+  <script src="flutter_bootstrap.js?v=20261225e" async></script>
 </body>
 </html>

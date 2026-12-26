@@ -31,8 +31,8 @@ enum WsCompressionPolicy {
 extension WsCompressionPolicyX on WsCompressionPolicy {
   String get label => switch (this) {
     WsCompressionPolicy.off => 'Désactivée (direct Google)',
-    WsCompressionPolicy.lowMemoryDeflate => 'RFC 7692 légère (4 Ko)',
-    WsCompressionPolicy.defaultDeflate => 'RFC 7692 défaut (32 Ko)',
+    WsCompressionPolicy.lowMemoryDeflate => 'RFC 7692 légère (4 KiB)',
+    WsCompressionPolicy.defaultDeflate => 'RFC 7692 défaut (32 KiB)',
   };
 
   String get requestedExtensionHeader => switch (this) {

@@ -46,6 +46,7 @@ class AudioService implements LiveAudioService {
   Future<void> _playChain = Future<void>.value();
   int _pendingPlayOps = 0;
   int _playbackEpoch = 0;
+  final Pcm16ByteAligner _pcmAligner = Pcm16ByteAligner();
   bool _disposed = false;
 
   final _micAmplitude = ValueNotifier<double>(0);
@@ -195,7 +196,7 @@ class AudioService implements LiveAudioService {
       _micSub = stream.listen(
         (chunk) {
           if (_disposed) return;
-          _micAmplitude.value = pcmAmplitude(chunk);
+          _setAmplitude(_micAmplitude, pcmAmplitude(chunk));
           try {
             onChunk(chunk);
           } catch (e) {
@@ -209,12 +210,13 @@ class AudioService implements LiveAudioService {
           // OS, browser, or Bluetooth disconnected the stream unexpectedly.
           _micSub = null;
           if (!_disposed) {
-            _micAmplitude.value = 0;
+            _setAmplitude(_micAmplitude, 0);
           }
         },
       );
       return null;
     } catch (e) {
+      _permissionConfirmed = false;
       debugPrint('Mic start failed (${e.runtimeType})');
       return 'Impossible de démarrer le microphone. Réessayez.';
     }
@@ -230,9 +232,8 @@ class AudioService implements LiveAudioService {
     } catch (_) {
       // Recorder already stopped (e.g. by the platform in background).
     }
-    _permissionConfirmed = false;
     if (!_disposed) {
-      _micAmplitude.value = 0;
+      _setAmplitude(_micAmplitude, 0);
     }
     if (_playbackHandle == null) {
       await PlatformAudioRoute.clearVoiceRoute();
@@ -275,10 +276,22 @@ class AudioService implements LiveAudioService {
     return _playChain;
   }
 
+  static void _setAmplitude(ValueNotifier<double> target, double next) {
+    if (next == 0) {
+      if (target.value != 0) target.value = 0;
+      return;
+    }
+    if ((next - target.value).abs() >= 0.01) {
+      target.value = next;
+    }
+  }
+
   void _appendChunkSync(Uint8List pcm) {
+    final aligned = _pcmAligner.align(pcm);
+    if (aligned.isEmpty) return;
     final source = _playbackSource!;
-    SoLoud.instance.addAudioDataStream(source, pcm);
-    _outputAmplitude.value = pcmAmplitude(pcm);
+    SoLoud.instance.addAudioDataStream(source, aligned);
+    _setAmplitude(_outputAmplitude, pcmAmplitude(aligned));
     // (Re)start playback only when our own voice handle is missing or ended,
     // avoiding interference with any unrelated SoLoud voices.
     final handle = _playbackHandle;
@@ -297,10 +310,11 @@ class AudioService implements LiveAudioService {
     if (_pendingPlayOps == 0 && _soloudInitialized && _playbackSource != null) {
       try {
         _appendChunkSync(pcm);
+        return Future<void>.value();
       } catch (e) {
-        debugPrint('Playback fast-path failed (${e.runtimeType})');
+        debugPrint('Playback fast-path failed (${e.runtimeType}), recovering');
+        // Fall through to queued recovery so the chunk is not silently lost.
       }
-      return Future<void>.value();
     }
     final epoch = _playbackEpoch;
     return _enqueuePlayback(() async {
@@ -315,15 +329,31 @@ class AudioService implements LiveAudioService {
         bufferingTimeNeeds: _bufferingTimeNeedsSeconds,
         maxBufferSizeDuration: _maxBufferSizeDuration,
       );
-      _appendChunkSync(pcm);
+      try {
+        _appendChunkSync(pcm);
+      } catch (_) {
+        // Recreate buffer stream once if the underlying handle became stale.
+        await _disposePlaybackSource();
+        if (_disposed || epoch != _playbackEpoch) return;
+        _playbackSource = SoLoud.instance.setBufferStream(
+          sampleRate: 24000,
+          channels: Channels.mono,
+          format: BufferType.s16le,
+          bufferingType: BufferingType.released,
+          bufferingTimeNeeds: _bufferingTimeNeedsSeconds,
+          maxBufferSizeDuration: _maxBufferSizeDuration,
+        );
+        _appendChunkSync(pcm);
+      }
     });
   }
 
   @override
   Future<void> flushPlayback() {
     _playbackEpoch++;
+    _pcmAligner.reset();
     if (!_disposed) {
-      _outputAmplitude.value = 0;
+      _setAmplitude(_outputAmplitude, 0);
     }
     return _enqueuePlayback(() async {
       final source = _playbackSource;
@@ -362,8 +392,9 @@ class AudioService implements LiveAudioService {
   @override
   Future<void> stopPlayback() {
     _playbackEpoch++;
+    _pcmAligner.reset();
     if (!_disposed) {
-      _outputAmplitude.value = 0;
+      _setAmplitude(_outputAmplitude, 0);
     }
     return _enqueuePlayback(() async {
       await _disposePlaybackSource();

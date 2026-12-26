@@ -47,6 +47,9 @@
             try {
               var appRunner = await engineInitializer.initializeEngine(config);
               await appRunner.runApp();
+              try {
+                window.dispatchEvent(new CustomEvent('flutter-app-started'));
+              } catch (_) {}
               resolve();
             } catch (err) {
               reject(err);
@@ -66,7 +69,7 @@
     console.error('[flutter_bootstrap] Failed to start Flutter app:', err);
     var statusEl = document.getElementById('loading-status');
     if (statusEl) {
-      statusEl.textContent = 'Impossible de charger l’application. Vérifiez la console.';
+      statusEl.innerHTML = 'Erreur au démarrage. <button onclick="location.reload()" style="margin-top:8px;padding:6px 14px;background:#2DD4BF;color:#090A0C;border:none;border-radius:99px;cursor:pointer;font-weight:600">Recharger</button>';
     }
   }
 

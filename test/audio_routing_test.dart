@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:jumia/services/audio_echo_guard.dart';
+import 'package:jumia/services/live_audio_service.dart';
 import 'package:jumia/services/live_session_manager.dart';
 import 'package:jumia/services/network_profile.dart';
 import 'package:jumia/services/user_settings.dart';
@@ -276,5 +277,25 @@ void main() {
         await audio.dispose();
       },
     );
+  });
+
+  group('Pcm16ByteAligner', () {
+    test('preserves 16-bit alignment across split odd-byte chunks', () {
+      final aligner = Pcm16ByteAligner();
+
+      // Even fast path returns same buffer untouched.
+      final even = Uint8List.fromList([1, 2, 3, 4]);
+      expect(aligner.align(even), same(even));
+
+      // Split 3 samples ([10,20, 30,40, 50,60]) across 3 odd-sized chunks.
+      expect(aligner.align(Uint8List.fromList([10, 20, 30])), [10, 20]);
+      expect(aligner.align(Uint8List.fromList([40, 50])), [30, 40]);
+      expect(aligner.align(Uint8List.fromList([60])), [50, 60]);
+
+      // Reset drops any dangling odd byte cleanly on barge-in flush.
+      expect(aligner.align(Uint8List.fromList([99])), isEmpty);
+      aligner.reset();
+      expect(aligner.align(Uint8List.fromList([1, 2])), [1, 2]);
+    });
   });
 }

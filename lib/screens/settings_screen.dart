@@ -11,6 +11,7 @@ import '../services/live_session_manager.dart';
 import '../services/livekit/livekit_model_catalog.dart';
 import '../services/livekit/livekit_room_engine.dart' show LiveKitAgentState;
 import '../services/network_profile.dart';
+import '../services/platform_network_stats.dart';
 import '../services/user_settings.dart';
 import '../services/webrtc/gemini_connection_state.dart';
 import '../services/webrtc/gemini_interaction_service.dart';
@@ -23,9 +24,8 @@ import '../widgets/studio_button.dart';
 /// 1. Voix et langue
 /// 2. Modèle et personnalité (includes reset to default instruction)
 /// 3. Apparence (System / Light / Dark)
-/// 4. Clé API (real validation, masked input, confirmed removal)
-/// 5. Diagnostic de session (mesures réseau et audio locales en direct)
-/// 6. À propos (unboxed metadata separated by middots)
+/// 4. Diagnostic de session (mesures réseau et audio locales en direct)
+/// 5. À propos (unboxed metadata separated by middots)
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key, required this.settings, this.manager});
 
@@ -50,7 +50,7 @@ class SettingsScreen extends StatelessWidget {
   }
 }
 
-/// Settings body displaying voice, model, appearance, API key, diagnostics,
+/// Settings body displaying voice, model, appearance, diagnostics,
 /// and about sections.
 class SettingsView extends StatefulWidget {
   const SettingsView({
@@ -69,26 +69,17 @@ class SettingsView extends StatefulWidget {
 }
 
 class _SettingsViewState extends State<SettingsView> {
-  late final TextEditingController _keyController;
   late final TextEditingController _instructionController;
-  late final TextEditingController _livekitEndpointController;
   late final TextEditingController _livekitDevServerController;
   late final TextEditingController _livekitAgentNameController;
-  bool _obscureKey = true;
-  String? _keyFeedback;
-  bool? _keyFeedbackOk;
 
   UserSettings get settings => widget.settings;
 
   @override
   void initState() {
     super.initState();
-    _keyController = TextEditingController();
     _instructionController = TextEditingController(
       text: settings.systemInstruction,
-    );
-    _livekitEndpointController = TextEditingController(
-      text: settings.livekitTokenEndpointUrl,
     );
     _livekitDevServerController = TextEditingController(
       text: settings.livekitDevTokenServerId,
@@ -100,9 +91,7 @@ class _SettingsViewState extends State<SettingsView> {
 
   @override
   void dispose() {
-    _keyController.dispose();
     _instructionController.dispose();
-    _livekitEndpointController.dispose();
     _livekitDevServerController.dispose();
     _livekitAgentNameController.dispose();
     super.dispose();
@@ -151,9 +140,6 @@ class _SettingsViewState extends State<SettingsView> {
                             const SizedBox(height: AppSpace.section),
                             const StudioSectionHeader(title: 'Apparence'),
                             _buildThemeGroup(colors),
-                            const SizedBox(height: AppSpace.section),
-                            const StudioSectionHeader(title: 'Clé API'),
-                            _buildKeyGroup(colors),
                             if (widget.manager != null) ...[
                               const SizedBox(height: AppSpace.section),
                               const StudioSectionHeader(
@@ -462,153 +448,11 @@ class _SettingsViewState extends State<SettingsView> {
   }
 
   // ---------------------------------------------------------------------
-  // 4. Clé API
-  // ---------------------------------------------------------------------
-
-  Widget _buildKeyGroup(AppColors colors) {
-    final hasKey = settings.hasApiKey;
-    final feedbackColor = _keyFeedbackOk == true
-        ? colors.success
-        : _keyFeedbackOk == false
-        ? colors.error
-        : colors.inkSoft;
-    final feedbackIcon = _keyFeedbackOk == true
-        ? Icons.check_circle_outline_rounded
-        : _keyFeedbackOk == false
-        ? Icons.error_outline_rounded
-        : Icons.info_outline_rounded;
-
-    return StudioSurface(
-      padding: const EdgeInsets.all(AppSpace.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Clé API Gemini',
-                      style: AppText.title.copyWith(color: colors.ink),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      hasKey
-                          ? 'Active · stockée sur cet appareil'
-                          : 'Requise pour démarrer une session vocale',
-                      style: AppText.bodySmall.copyWith(
-                        color: hasKey ? colors.success : colors.inkSoft,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (hasKey)
-                StudioIconButton(
-                  icon: Icons.delete_outline_rounded,
-                  tooltip: 'Supprimer la clé',
-                  semanticLabel: 'Supprimer la clé API',
-                  foreground: colors.error,
-                  onPressed: () => _deleteKey(settings),
-                ),
-            ],
-          ),
-          const SizedBox(height: AppSpace.md),
-          TextField(
-            controller: _keyController,
-            obscureText: _obscureKey,
-            autofillHints: null,
-            autocorrect: false,
-            enableSuggestions: false,
-            keyboardType: TextInputType.visiblePassword,
-            textCapitalization: TextCapitalization.none,
-            textInputAction: TextInputAction.done,
-            scrollPadding: const EdgeInsets.only(bottom: 120),
-            style: AppText.input.copyWith(
-              color: colors.ink,
-              letterSpacing: _obscureKey ? 1.4 : 0.0,
-            ),
-            cursorColor: colors.accent,
-            onSubmitted: (_) {
-              if (!settings.testingKey) _saveAndTest(settings);
-            },
-            decoration: InputDecoration(
-              hintText: hasKey ? '•••••••• (clé enregistrée)' : 'AIza…',
-              suffixIcon: IconButton(
-                tooltip: _obscureKey ? 'Afficher la clé' : 'Masquer la clé',
-                onPressed: () => setState(() => _obscureKey = !_obscureKey),
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                icon: Icon(
-                  _obscureKey
-                      ? Icons.visibility_off_outlined
-                      : Icons.visibility_outlined,
-                  size: 20,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: AppSpace.md),
-          StudioButton(
-            onPressed: settings.testingKey
-                ? null
-                : () => _saveAndTest(settings),
-            loading: settings.testingKey,
-            label: 'Enregistrer et tester',
-            icon: Icons.verified_outlined,
-          ),
-          if (_keyFeedback != null) ...[
-            const SizedBox(height: AppSpace.md),
-            Semantics(
-              liveRegion: true,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 1.5),
-                    child: Icon(feedbackIcon, size: 16, color: feedbackColor),
-                  ),
-                  const SizedBox(width: AppSpace.sm),
-                  Expanded(
-                    child: Text(
-                      _keyFeedback!,
-                      style: AppText.bodySmall.copyWith(
-                        color: feedbackColor,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-          if (hasKey) ...[
-            const SizedBox(height: AppSpace.md),
-            Text(
-              'Usage strictement personnel : la clé reste dans le stockage '
-              'sécurisé local (flutter_secure_storage).',
-              style: AppText.caption.copyWith(
-                color: colors.inkMuted,
-                height: 1.45,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------------
-  // 5. Diagnostic de session
+  // 4. Diagnostic de session
   // ---------------------------------------------------------------------
 
   Widget _buildLiveKitConfigPanel(AppColors colors) {
-    final isDevServer =
-        settings.livekitTokenSourceMode ==
-        LiveKitTokenSourceMode.developmentServer;
-    final hasEffectiveEndpoint =
-        settings.effectiveLivekitTokenEndpointUrl.isNotEmpty;
+    final hasDevServerId = settings.effectiveLivekitDevTokenServerId.isNotEmpty;
 
     return Container(
       padding: const EdgeInsets.all(AppSpace.md),
@@ -621,80 +465,51 @@ class _SettingsViewState extends State<SettingsView> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Authentification LiveKit Cloud',
+            'Development Token Server (LiveKit Cloud)',
             style: AppText.title.copyWith(color: colors.ink, fontSize: 15),
           ),
           const SizedBox(height: 2),
           Text(
-            'Aucun secret (GOOGLE_API_KEY, LIVEKIT_API_SECRET) n’est stocké dans l’app.',
+            'Authentification directe via LiveKit Cloud (aucun serveur backend requis). Aucun secret privé (GOOGLE_API_KEY, LIVEKIT_API_KEY, LIVEKIT_API_SECRET) n’est stocké dans l’application.',
             style: AppText.caption.copyWith(color: colors.inkSoft, height: 1.4),
           ),
-          const SizedBox(height: AppSpace.md),
-          _TokenModeSelector(
-            mode: settings.livekitTokenSourceMode,
-            onChanged: (mode) => unawaited(settings.setLivekitTokenSourceMode(mode)),
+          const SizedBox(height: AppSpace.sm),
+          Text(
+            'Attention : le Development Token Server est destiné au développement et aux tests personnels ; ne pas utiliser tel quel pour une distribution publique.',
+            style: AppText.caption.copyWith(
+              color: colors.error,
+              fontWeight: FontWeight.w500,
+              height: 1.4,
+            ),
           ),
-          const SizedBox(height: AppSpace.md),
-          if (isDevServer) ...[
-            Text(
-              'Mode test uniquement : le Development Token Server LiveKit ne doit jamais être utilisé en production.',
-              style: AppText.caption.copyWith(
-                color: colors.error,
-                fontWeight: FontWeight.w500,
-                height: 1.4,
+          const SizedBox(height: AppSpace.sm),
+          Text(
+            hasDevServerId
+                ? 'Token Server ID actif : ${settings.effectiveLivekitDevTokenServerId} (prêt pour LiveKit Cloud).'
+                : 'Renseignez votre Token Server ID récupéré dans LiveKit Cloud.',
+            style: AppText.caption.copyWith(
+              color: hasDevServerId ? colors.success : colors.inkSoft,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: AppSpace.sm),
+          TextField(
+            controller: _livekitDevServerController,
+            autocorrect: false,
+            enableSuggestions: false,
+            textCapitalization: TextCapitalization.none,
+            scrollPadding: const EdgeInsets.only(bottom: 120),
+            style: AppText.input.copyWith(color: colors.ink, fontSize: 14),
+            cursorColor: colors.accent,
+            decoration: const InputDecoration(
+              labelText: 'Token Server ID (LiveKit Cloud)',
+              hintText: UserSettings.defaultDevTokenServerId,
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 12,
               ),
             ),
-            const SizedBox(height: AppSpace.sm),
-            TextField(
-              controller: _livekitDevServerController,
-              autocorrect: false,
-              enableSuggestions: false,
-              textCapitalization: TextCapitalization.none,
-              scrollPadding: const EdgeInsets.only(bottom: 120),
-              style: AppText.input.copyWith(color: colors.ink, fontSize: 14),
-              cursorColor: colors.accent,
-              decoration: const InputDecoration(
-                labelText: 'ID Development Token Server',
-                hintText: 'ex. livekit-dev-sandbox-id',
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 12,
-                ),
-              ),
-            ),
-          ] else ...[
-            Text(
-              settings.livekitServerEndpointConfigured &&
-                      _livekitEndpointController.text.trim().isEmpty
-                  ? 'Endpoint local /api/livekit/token détecté pour l’aperçu web.'
-                  : (hasEffectiveEndpoint
-                        ? 'Endpoint prêt : ${settings.effectiveLivekitTokenEndpointUrl}'
-                        : 'Fournissez l’URL HTTPS de votre endpoint de jetons JWT LiveKit.'),
-              style: AppText.caption.copyWith(
-                color: hasEffectiveEndpoint ? colors.success : colors.inkSoft,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: AppSpace.sm),
-            TextField(
-              controller: _livekitEndpointController,
-              autocorrect: false,
-              enableSuggestions: false,
-              keyboardType: TextInputType.url,
-              textCapitalization: TextCapitalization.none,
-              scrollPadding: const EdgeInsets.only(bottom: 120),
-              style: AppText.input.copyWith(color: colors.ink, fontSize: 14),
-              cursorColor: colors.accent,
-              decoration: const InputDecoration(
-                labelText: 'URL endpoint jeton LiveKit (HTTPS)',
-                hintText: 'https://votre-domaine.exemple/api/livekit/token',
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 12,
-                ),
-              ),
-            ),
-          ],
+          ),
           const SizedBox(height: AppSpace.sm),
           TextField(
             controller: _livekitAgentNameController,
@@ -730,7 +545,9 @@ class _SettingsViewState extends State<SettingsView> {
   }
 
   Future<void> _saveLiveKitConfig() async {
-    await settings.setLivekitTokenEndpointUrl(_livekitEndpointController.text);
+    await settings.setLivekitTokenSourceMode(
+      LiveKitTokenSourceMode.developmentServer,
+    );
     await settings.setLivekitDevTokenServerId(_livekitDevServerController.text);
     await settings.setLivekitAgentName(_livekitAgentNameController.text);
     _livekitAgentNameController.text = settings.livekitAgentName;
@@ -1052,6 +869,28 @@ class _SettingsViewState extends State<SettingsView> {
                     ),
                     const HairlineDivider(),
                     _DiagnosticRow(
+                      'Conso est. / heure',
+                      diag.sessionDuration.inSeconds == 0 ||
+                              diag.bandwidth.totalBytes == 0
+                          ? '—'
+                          : BandwidthMeter.formatPerHour(
+                              diag.bandwidth.bytesPerHour(
+                                diag.sessionDuration,
+                              ),
+                            ),
+                      numeric: true,
+                    ),
+                    const HairlineDivider(),
+                    _DiagnosticRow(
+                      'Total (MB / MiB)',
+                      diag.bandwidth.totalBytes == 0
+                          ? '—'
+                          : '${BandwidthMeter.formatTotal(diag.bandwidth.totalBytes)}'
+                                ' · ${BandwidthMeter.formatTotalBinary(diag.bandwidth.totalBytes)}',
+                      numeric: true,
+                    ),
+                    const HairlineDivider(),
+                    _DiagnosticRow(
                       'Audio (↑ / ↓)',
                       diag.bandwidth.totalAudioBytes == 0
                           ? '—'
@@ -1073,7 +912,7 @@ class _SettingsViewState extends State<SettingsView> {
                       _DiagnosticRow(
                         'Silence économisé (est.)',
                         diag.bandwidth.savedSilenceWireBytes == 0
-                            ? '0 o'
+                            ? '0 B'
                             : '${BandwidthMeter.formatTotal(diag.bandwidth.savedSilenceWireBytes)}'
                                   ' (${diag.bandwidth.uplinkSavingsPercent.toStringAsFixed(0)} % ↑)',
                         numeric: true,
@@ -1140,6 +979,23 @@ class _SettingsViewState extends State<SettingsView> {
                         ),
                       ],
                     ],
+                    const HairlineDivider(),
+                    FutureBuilder<UidTrafficCounters>(
+                      future: PlatformNetworkStats.readUidCounters(),
+                      builder: (context, snapshot) {
+                        final counters = snapshot.data;
+                        final label = (counters != null && counters.supported)
+                            ? '↑ ${BandwidthMeter.formatTotal(counters.txBytes)}'
+                                  ' · ↓ ${BandwidthMeter.formatTotal(counters.rxBytes)}'
+                                  ' (${BandwidthMeter.formatTotalBinary(counters.totalBytes)})'
+                            : 'Android uniquement';
+                        return _DiagnosticRow(
+                          'OS TrafficStats (UID)',
+                          label,
+                          numeric: true,
+                        );
+                      },
+                    ),
                     const HairlineDivider(),
                     Padding(
                       padding: const EdgeInsets.symmetric(
@@ -1276,77 +1132,6 @@ class _SettingsViewState extends State<SettingsView> {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Instruction par défaut restaurée.')),
     );
-  }
-
-  Future<void> _saveAndTest(UserSettings settings) async {
-    final key = _keyController.text.trim();
-    if (key.isEmpty) {
-      setState(() {
-        _keyFeedback = 'Saisissez une clé API.';
-        _keyFeedbackOk = false;
-      });
-      return;
-    }
-    final ok = await settings.testApiKey(key);
-    if (!mounted) return;
-    if (ok) {
-      await settings.setApiKey(key);
-      _keyController.clear();
-      if (!mounted) return;
-      setState(() {
-        _keyFeedback = 'Clé valide — connexion vérifiée auprès de Google.';
-        _keyFeedbackOk = true;
-      });
-    } else {
-      setState(() {
-        _keyFeedback =
-            'Clé invalide ou réseau indisponible (vérification Google '
-            'échouée).';
-        _keyFeedbackOk = false;
-      });
-    }
-  }
-
-  Future<void> _deleteKey(UserSettings settings) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        final colors = AppColors.of(dialogContext);
-        return AlertDialog(
-          title: const Text('Supprimer la clé ?'),
-          content: Text(
-            'La clé API sera retirée du stockage sécurisé. Vous devrez en '
-            'saisir une nouvelle pour relancer une conversation vocale.',
-            style: AppText.bodySmall.copyWith(
-              color: colors.inkSoft,
-              fontSize: 14,
-              height: 1.5,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Annuler'),
-            ),
-            StudioButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              label: 'Supprimer',
-              variant: StudioButtonVariant.danger,
-              expand: false,
-            ),
-          ],
-        );
-      },
-    );
-    if (confirmed == true) {
-      await settings.setApiKey(null);
-      if (mounted) {
-        setState(() {
-          _keyFeedback = 'Clé supprimée.';
-          _keyFeedbackOk = null;
-        });
-      }
-    }
   }
 
   Future<void> _pickFromSheet<T>({
@@ -2004,93 +1789,6 @@ class _LiveKitModelTile extends StatelessWidget {
                     ),
                   ),
                 ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TokenModeSelector extends StatelessWidget {
-  const _TokenModeSelector({required this.mode, required this.onChanged});
-
-  final LiveKitTokenSourceMode mode;
-  final ValueChanged<LiveKitTokenSourceMode> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: colors.background,
-        borderRadius: BorderRadius.circular(AppRadius.md),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < LiveKitTokenSourceMode.values.length; i++) ...[
-            if (i > 0) const SizedBox(width: 3),
-            Expanded(
-              child: _buildTokenOption(
-                LiveKitTokenSourceMode.values[i],
-                colors,
-                reduced,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTokenOption(
-    LiveKitTokenSourceMode value,
-    AppColors colors,
-    bool reduced,
-  ) {
-    final selected = value == mode;
-    final label = value == LiveKitTokenSourceMode.customEndpoint
-        ? 'Endpoint HTTPS (Prod)'
-        : 'Dev Token Server (Test)';
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      excludeSemantics: true,
-      onTap: () => onChanged(value),
-      child: AnimatedContainer(
-        duration: reduced ? Duration.zero : AppMotion.micro,
-        curve: AppMotion.emphasized,
-        constraints: const BoxConstraints(minHeight: 40),
-        decoration: BoxDecoration(
-          color: selected ? colors.surface : Colors.transparent,
-          borderRadius: BorderRadius.circular(AppRadius.sm + 1),
-          border: Border.all(
-            color: selected ? colors.border : Colors.transparent,
-          ),
-        ),
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(AppRadius.sm + 1),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => onChanged(value),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Center(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.label.copyWith(
-                    color: selected ? colors.ink : colors.inkSoft,
-                    fontSize: 12,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  ),
-                ),
               ),
             ),
           ),

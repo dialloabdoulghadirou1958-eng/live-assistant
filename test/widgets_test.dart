@@ -4,9 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gemini_live/gemini_live.dart';
 
 import 'package:jumia/app/theme.dart';
+import 'package:jumia/main.dart';
 import 'package:jumia/models/conversation_record.dart';
 import 'package:jumia/models/transcript_entry.dart' show LiveSessionUiState;
-import 'package:jumia/screens/api_key_setup_screen.dart';
 import 'package:jumia/screens/home_screen.dart';
 import 'package:jumia/screens/settings_screen.dart';
 import 'package:jumia/services/conversation_history_store.dart';
@@ -209,46 +209,20 @@ void main() {
     });
   });
 
-  group('ApiKeySetupScreen', () {
-    testWidgets('shows an error when saving an empty key', (tester) async {
-      final settings = UserSettings(secureStore: InMemorySecureStore());
-      await tester.pumpWidget(_wrap(ApiKeySetupScreen(settings: settings)));
-      // Let staggered-entrance timers fire so none is left pending.
-      await tester.pump(const Duration(seconds: 1));
-      await tester.ensureVisible(find.text('Commencer'));
-      await tester.pump();
-      await tester.tap(find.text('Commencer'));
-      await tester.pump();
-      expect(find.text('Saisissez votre clé API Gemini.'), findsOneWidget);
-      expect(settings.hasApiKey, isFalse);
-    });
-
-    testWidgets('hides the key input with the visibility toggle', (
+  group('Direct app launch without API key setup', () {
+    testWidgets('LiveAssistantApp opens HomeScreen directly without API key', (
       tester,
     ) async {
       final settings = UserSettings(secureStore: InMemorySecureStore());
-      await tester.pumpWidget(_wrap(ApiKeySetupScreen(settings: settings)));
+      await settings.load();
+      addTearDown(settings.dispose);
 
-      // Let staggered-entrance timers fire so none is left pending.
-      await tester.pump(const Duration(seconds: 1));
-      await tester.ensureVisible(find.byType(TextField).first);
-      await tester.pump();
-      await tester.enterText(
-        find.byType(TextField).first,
-        'AIzaFakeKeyForWidgetTest',
-      );
-      final editable = tester.widget<EditableText>(
-        find.byType(EditableText).first,
-      );
-      expect(editable.obscureText, isTrue);
-
-      // Obscured initially: the affordance shown is "visibility_off".
-      await tester.tap(find.byIcon(Icons.visibility_off_outlined));
-      await tester.pump();
-      final editableAfter = tester.widget<EditableText>(
-        find.byType(EditableText).first,
-      );
-      expect(editableAfter.obscureText, isFalse);
+      await tester.pumpWidget(LiveAssistantApp(settings: settings));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.text('Saisissez votre clé API Gemini.'), findsNothing);
+      expect(find.text('Commencer'), findsNothing);
     });
   });
 
@@ -302,22 +276,8 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.text('Sombre'), findsOneWidget);
         expect(find.textContaining('gemini-4-live'), findsWidgets);
-      });
-
-      testWidgets('ApiKeySetupScreen renders at 320x640 in $mode', (
-        tester,
-      ) async {
-        _usePhoneViewport(tester, const Size(320, 640));
-        final settings = UserSettings(secureStore: InMemorySecureStore());
-        addTearDown(settings.dispose);
-
-        await tester.pumpWidget(
-          _wrapMode(ApiKeySetupScreen(settings: settings), mode),
-        );
-        await tester.pump(const Duration(seconds: 1));
-        expect(tester.takeException(), isNull);
-        expect(find.text('Commencer'), findsOneWidget);
-        expect(find.text('gemini-4-live'), findsOneWidget);
+        expect(find.text('Clé API Gemini'), findsNothing);
+        expect(find.text('Enregistrer et tester'), findsNothing);
       });
     }
   });

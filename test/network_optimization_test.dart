@@ -264,8 +264,8 @@ void main() {
       expect(snap.savedSilenceBytes, 3200);
       expect(snap.savedSilenceWireBytes, greaterThan(4000));
       expect(snap.uplinkSavingsPercent, greaterThan(45));
-      expect(BandwidthMeter.formatPerMinute(1024 * 512), '512.0 Ko/min');
-      expect(BandwidthMeter.formatPerMinute(1024 * 1024 * 2), '2.00 Mo/min');
+      expect(BandwidthMeter.formatPerMinute(500000), '500.0 KB/min');
+      expect(BandwidthMeter.formatPerMinute(2000000), '2.00 MB/min');
     });
 
     test('shouldSuppressOutgoing matches echo guard gating state', () {

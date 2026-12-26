@@ -12,10 +12,10 @@ import 'webrtc/gemini_connection_state.dart' show LiveTransportMode;
 
 /// Token provisioning mode for LiveKit Cloud sessions.
 enum LiveKitTokenSourceMode {
-  /// Production-recommended HTTPS backend token endpoint (`EndpointTokenSource`).
+  /// Legacy custom HTTPS backend token endpoint (kept for backward enum compatibility only).
   customEndpoint,
 
-  /// LiveKit Cloud Development Token Server (`DevelopmentTokenSource`) — dev/test ONLY.
+  /// LiveKit Cloud Development Token Server (`DevelopmentTokenSource`).
   developmentServer,
 }
 
@@ -33,6 +33,7 @@ class UserSettings extends ChangeNotifier {
   static const _systemInstructionKey = 'gemini_system_instruction';
   static const _modelKey = 'gemini_live_model';
   static const _transportModeKey = 'gemini_transport_mode';
+  static const _transportModeExplicitKey = 'gemini_transport_mode_explicit';
   static const _speakerphoneKey = 'audio_speakerphone_enabled';
   static const _webBrowserSpeakerFixKey = 'audio_web_browser_speaker_fix';
   static const _dataProfileKey = 'network_data_profile';
@@ -121,7 +122,7 @@ class UserSettings extends ChangeNotifier {
   String _voice = 'Puck';
   String _language = 'fr-FR';
   String _model = defaultModel;
-  LiveTransportMode _transportMode = LiveTransportMode.websocket;
+  LiveTransportMode _transportMode = LiveTransportMode.livekit;
   ThemeMode _themeMode = ThemeMode.dark;
   String _systemInstruction = defaultSystemInstruction;
   bool _speakerphoneEnabled = true;
@@ -131,7 +132,7 @@ class UserSettings extends ChangeNotifier {
   Uri? _serverBackendBaseUri;
   String _livekitModel = LiveKitModelCatalog.defaultModel;
   LiveKitTokenSourceMode _livekitTokenSourceMode =
-      LiveKitTokenSourceMode.customEndpoint;
+      LiveKitTokenSourceMode.developmentServer;
   String _livekitDevTokenServerId = '';
   String _livekitTokenEndpointUrl = '';
   String _livekitAgentName = LiveKitModelCatalog.defaultAgentName;
@@ -180,20 +181,23 @@ class UserSettings extends ChangeNotifier {
     return '';
   }
 
-  /// Effective LiveKit Development Token Server ID (dev/test only).
+  /// Official LiveKit Cloud Development Token Server ID (non-secret client identifier).
+  /// Can be overridden via Settings or `--dart-define=LIVEKIT_DEV_TOKEN_SERVER_ID=...`.
+  static const String defaultDevTokenServerId = 'liveassistant-sll151';
+
+  /// Effective LiveKit Development Token Server ID.
   String get effectiveLivekitDevTokenServerId {
     final stored = _livekitDevTokenServerId.trim();
     if (stored.isNotEmpty) return stored;
-    return livekitDevTokenServerIdFromEnvironment.trim();
+    final env = livekitDevTokenServerIdFromEnvironment.trim();
+    if (env.isNotEmpty) return env;
+    return defaultDevTokenServerId;
   }
 
-  /// True when the selected LiveKit token source has required configuration.
-  bool get hasLiveKitTokenConfiguration => switch (_livekitTokenSourceMode) {
-    LiveKitTokenSourceMode.customEndpoint =>
-      effectiveLivekitTokenEndpointUrl.isNotEmpty,
-    LiveKitTokenSourceMode.developmentServer =>
-      effectiveLivekitDevTokenServerId.isNotEmpty,
-  };
+  /// True when the official LiveKit Development Token Server ID is configured.
+  /// No custom Node.js `/api/livekit/token` backend is required.
+  bool get hasLiveKitTokenConfiguration =>
+      effectiveLivekitDevTokenServerId.isNotEmpty;
 
   /// True when the app can start Live sessions immediately on the active transport.
   bool get isReady => switch (_transportMode) {
@@ -248,10 +252,23 @@ class UserSettings extends ChangeNotifier {
       await secureStore_.write(_modelKey, _model);
     }
     final rawTransport = await secureStore_.read(_transportModeKey);
-    _transportMode = LiveTransportMode.values.firstWhere(
-      (m) => m.name == rawTransport,
-      orElse: () => LiveTransportMode.websocket,
-    );
+    final explicitFlag = await secureStore_.read(_transportModeExplicitKey);
+    final hasValidSavedTransport =
+        rawTransport != null &&
+        LiveTransportMode.values.any((m) => m.name == rawTransport);
+    if (hasValidSavedTransport &&
+        (explicitFlag == 'true' || rawTransport.isNotEmpty)) {
+      // Preserve an existing user-saved preference without overwriting it.
+      _transportMode = LiveTransportMode.values.firstWhere(
+        (m) => m.name == rawTransport,
+      );
+      if (explicitFlag != 'true') {
+        await secureStore_.write(_transportModeExplicitKey, 'true');
+      }
+    } else {
+      // New installation or unknown/corrupted value defaults to LiveKit WebRTC.
+      _transportMode = LiveTransportMode.livekit;
+    }
     final theme = await secureStore_.read(_themeModeKey);
     _themeMode = ThemeMode.values.firstWhere(
       (m) => m.name == theme,
@@ -277,11 +294,9 @@ class UserSettings extends ChangeNotifier {
     _livekitModel = LiveKitModelCatalog.isAllowed(rawLivekitModel)
         ? rawLivekitModel!.trim()
         : LiveKitModelCatalog.defaultModel;
-    final rawTokenMode = await secureStore_.read(_livekitTokenModeKey);
-    _livekitTokenSourceMode = LiveKitTokenSourceMode.values.firstWhere(
-      (m) => m.name == rawTokenMode,
-      orElse: () => LiveKitTokenSourceMode.customEndpoint,
-    );
+    // Flutter LiveKit now exclusively uses the official LiveKit Cloud
+    // Development Token Server (no custom Node.js token backend required).
+    _livekitTokenSourceMode = LiveKitTokenSourceMode.developmentServer;
     _livekitDevTokenServerId =
         (await secureStore_.read(_livekitDevServerIdKey))?.trim() ?? '';
     _livekitTokenEndpointUrl =
@@ -304,11 +319,7 @@ class UserSettings extends ChangeNotifier {
   Future<void> _probeServerBackend() async {
     final base = Uri.base.replace(path: '/api/live', query: '', fragment: '');
     _serverBackendBaseUri = base;
-    _livekitServerTokenUri = Uri.base.replace(
-      path: '/api/livekit/token',
-      query: '',
-      fragment: '',
-    );
+    _livekitServerTokenUri = null;
     try {
       final statusUri = base.replace(path: '/api/live/status');
       final response = await http
@@ -318,15 +329,13 @@ class UserSettings extends ChangeNotifier {
         final decoded = jsonDecode(response.body);
         if (decoded is Map<String, dynamic>) {
           _serverBackendConfigured = decoded['configured'] == true;
-          _livekitServerEndpointConfigured =
-              decoded['livekitConfigured'] == true;
         }
       }
     } on Exception {
       // Static-only hosting fallback; keeps existing manual key setup screen.
       _serverBackendConfigured = false;
-      _livekitServerEndpointConfigured = false;
     }
+    _livekitServerEndpointConfigured = false;
   }
 
   Future<void> setApiKey(String? key) async {
@@ -379,11 +388,12 @@ class UserSettings extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Persists the preferred real-time transport (`webrtc` or `websocket`).
+  /// Persists the preferred real-time transport (`livekit`, `webrtc`, or `websocket`).
   Future<void> setTransportMode(LiveTransportMode mode) async {
     if (_transportMode == mode) return;
     _transportMode = mode;
     await secureStore_.write(_transportModeKey, mode.name);
+    await secureStore_.write(_transportModeExplicitKey, 'true');
     notifyListeners();
   }
 
@@ -439,9 +449,10 @@ class UserSettings extends ChangeNotifier {
   }
 
   Future<void> setLivekitTokenSourceMode(LiveKitTokenSourceMode mode) async {
-    if (_livekitTokenSourceMode == mode) return;
-    _livekitTokenSourceMode = mode;
-    await secureStore_.write(_livekitTokenModeKey, mode.name);
+    const next = LiveKitTokenSourceMode.developmentServer;
+    if (_livekitTokenSourceMode == next) return;
+    _livekitTokenSourceMode = next;
+    await secureStore_.write(_livekitTokenModeKey, next.name);
     notifyListeners();
   }
 

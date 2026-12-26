@@ -81,6 +81,9 @@ class BandwidthSnapshot {
     return totalBytes / seconds * 60.0;
   }
 
+  /// Estimated bytes per hour extrapolated from average rate over [duration].
+  double bytesPerHour(Duration duration) => bytesPerMinute(duration) * 60.0;
+
   static const empty = BandwidthSnapshot(
     uploadBytesPerSecond: 0,
     downloadBytesPerSecond: 0,
@@ -306,35 +309,57 @@ class BandwidthMeter {
     _downloadBps = 0;
   }
 
-  /// Formats throughput as `Ko/s · kbps` (or `o/s` for tiny traffic).
+  /// Formats throughput in strict decimal SI units (`B/s`, `KB/s`, `MB/s`, base 1000)
+  /// paired with decimal `kbps` (`bytes/s * 8 / 1000`).
   static String formatRate(double bytesPerSecond) {
     final safe = bytesPerSecond < 0 ? 0.0 : bytesPerSecond;
     final kbps = (safe * 8 / 1000).round();
-    if (safe < 1024) {
-      return '${safe.round()} o/s · $kbps kbps';
+    if (safe < 1000) {
+      return '${safe.round()} B/s · $kbps kbps';
     }
-    final koPerSec = safe / 1024;
-    if (koPerSec < 1024) {
-      return '${koPerSec.toStringAsFixed(1)} Ko/s · $kbps kbps';
+    final kbPerSec = safe / 1000;
+    if (kbPerSec < 1000) {
+      return '${kbPerSec.toStringAsFixed(1)} KB/s · $kbps kbps';
     }
-    final moPerSec = koPerSec / 1024;
-    return '${moPerSec.toStringAsFixed(2)} Mo/s · $kbps kbps';
+    final mbPerSec = kbPerSec / 1000;
+    return '${mbPerSec.toStringAsFixed(2)} MB/s · $kbps kbps';
   }
 
-  /// Formats cumulative bytes as `o`, `Ko`, or `Mo`.
+  /// Formats cumulative bytes in strict decimal SI units (`B`, `KB`, `MB`, base 1000).
+  /// Example: `1 000 000` bytes -> `1.00 MB`.
   static String formatTotal(int bytes) {
     final safe = bytes < 0 ? 0 : bytes;
-    if (safe < 1024) return '$safe o';
-    final ko = safe / 1024;
-    if (ko < 1024) return '${ko.toStringAsFixed(1)} Ko';
-    return '${(ko / 1024).toStringAsFixed(2)} Mo';
+    if (safe < 1000) return '$safe B';
+    final kb = safe / 1000;
+    if (kb < 1000) return '${kb.toStringAsFixed(1)} KB';
+    return '${(kb / 1000).toStringAsFixed(2)} MB';
   }
 
-  /// Formats bytes per minute cleanly (`Ko/min` or `Mo/min`).
+  /// Formats cumulative bytes in strict binary IEC units (`B`, `KiB`, `MiB`, base 1024).
+  /// Example: `1 048 576` bytes -> `1.00 MiB`.
+  static String formatTotalBinary(int bytes) {
+    final safe = bytes < 0 ? 0 : bytes;
+    if (safe < 1024) return '$safe B';
+    final kib = safe / 1024;
+    if (kib < 1024) return '${kib.toStringAsFixed(1)} KiB';
+    return '${(kib / 1024).toStringAsFixed(2)} MiB';
+  }
+
+  /// Formats bytes per minute in strict decimal SI units (`KB/min` or `MB/min`, base 1000).
   static String formatPerMinute(double bytesPerMin) {
     final safe = bytesPerMin < 0 ? 0.0 : bytesPerMin;
-    final ko = safe / 1024;
-    if (ko < 1024) return '${ko.toStringAsFixed(1)} Ko/min';
-    return '${(ko / 1024).toStringAsFixed(2)} Mo/min';
+    if (safe < 1000) return '${safe.round()} B/min';
+    final kb = safe / 1000;
+    if (kb < 1000) return '${kb.toStringAsFixed(1)} KB/min';
+    return '${(kb / 1000).toStringAsFixed(2)} MB/min';
+  }
+
+  /// Formats bytes per hour in strict decimal SI units (`KB/h` or `MB/h`, base 1000).
+  static String formatPerHour(double bytesPerHour) {
+    final safe = bytesPerHour < 0 ? 0.0 : bytesPerHour;
+    if (safe < 1000) return '${safe.round()} B/h';
+    final kb = safe / 1000;
+    if (kb < 1000) return '${kb.toStringAsFixed(1)} KB/h';
+    return '${(kb / 1000).toStringAsFixed(2)} MB/h';
   }
 }

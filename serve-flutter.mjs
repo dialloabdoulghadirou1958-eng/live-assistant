@@ -7,7 +7,13 @@ import { WebSocket, WebSocketServer } from 'ws';
 import {
   buildLiveKitTokenResponse,
   getLiveKitEnvConfig,
+  getTokenSecurityConfig,
+  isCorsOriginAllowed,
   LiveKitTokenError,
+  parseAndValidateTokenRequest,
+  resolveClientIp,
+  TokenRateLimiter,
+  verifyBearerAuth,
 } from './livekit_token_helper.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -28,6 +34,14 @@ const MAX_JSON_BODY_BYTES = 64 * 1024;
 const MAX_SYSTEM_INSTRUCTION_LENGTH = 16000;
 const MIN_TOKEN_TTL_SECONDS = 60;
 const MAX_TOKEN_TTL_SECONDS = 20 * 60 * 60;
+
+const tokenSecurityConfig = getTokenSecurityConfig(process.env);
+const livekitRateLimiter = new TokenRateLimiter({
+  userMaxRequests: tokenSecurityConfig.rateLimit.userMaxRequests,
+  ipMaxRequests: tokenSecurityConfig.rateLimit.ipMaxRequests,
+  maxRoomsPerWindow: tokenSecurityConfig.rateLimit.maxRoomsPerWindow,
+  windowMs: tokenSecurityConfig.rateLimit.windowMs,
+});
 
 function parseArgs(argv) {
   let port = Number(process.env.PORT || 3000);
@@ -74,32 +88,23 @@ function sanitizeErrorText(text) {
 }
 
 function isOriginAllowed(req) {
-  const origin = req.headers.origin;
-  if (!origin) return true;
-  let originHost;
-  try {
-    originHost = new URL(String(origin)).host.toLowerCase();
-  } catch {
-    return false;
-  }
-  const forwardedHost = String(req.headers['x-forwarded-host'] || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  const host = String(req.headers.host || '').trim().toLowerCase();
-  if (forwardedHost && originHost === forwardedHost) return true;
-  if (host && originHost === host) return true;
-  return false;
+  return isCorsOriginAllowed(
+    req.headers.origin,
+    req,
+    tokenSecurityConfig.allowedOrigins,
+  ).allowed;
 }
 
-function sendJson(res, statusCode, payload, method = 'GET') {
+function sendJson(res, statusCode, payload, method = 'GET', extraHeaders = {}) {
   const body = Buffer.from(JSON.stringify(payload), 'utf8');
-  res.writeHead(statusCode, {
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store, no-cache, must-revalidate',
     'Content-Length': body.length,
     'X-Content-Type-Options': 'nosniff',
-  });
+    ...extraHeaders,
+  };
+  res.writeHead(statusCode, headers);
   if (method === 'HEAD') {
     res.end();
   } else {
@@ -111,16 +116,22 @@ function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let totalBytes = 0;
+    let settled = false;
     req.on('data', (chunk) => {
+      if (settled) return;
       totalBytes += chunk.length;
       if (totalBytes > MAX_JSON_BODY_BYTES) {
-        req.destroy();
+        settled = true;
+        chunks.length = 0;
+        req.pause();
         reject(new Error('PAYLOAD_TOO_LARGE'));
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       const raw = Buffer.concat(chunks).toString('utf8').trim();
       if (!raw) {
         resolve({});
@@ -137,7 +148,11 @@ function readJsonBody(req) {
         reject(new Error('INVALID_JSON'));
       }
     });
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -200,8 +215,31 @@ async function handleApiRequest(req, res, urlObj) {
   const method = req.method || 'GET';
   const pathname = urlObj.pathname;
 
-  if (!isOriginAllowed(req)) {
+  const corsCheck = isCorsOriginAllowed(
+    req.headers.origin,
+    req,
+    tokenSecurityConfig.allowedOrigins,
+  );
+  if (!corsCheck.allowed) {
     sendJson(res, 403, { error: 'Origine non autorisée.' }, method);
+    return;
+  }
+  const corsHeaders = corsCheck.matchedOrigin
+    ? {
+        'Access-Control-Allow-Origin': corsCheck.matchedOrigin,
+        'Vary': 'Origin',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+        'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+      }
+    : {};
+
+  if (method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...corsHeaders,
+    });
+    res.end();
     return;
   }
 
@@ -213,32 +251,76 @@ async function handleApiRequest(req, res, urlObj) {
       {
         configured: Boolean(getServerApiKey()),
         livekitConfigured: Boolean(getLiveKitEnvConfig()),
-        mode: 'server',
+        mode: tokenSecurityConfig.isProduction ? 'production' : 'server',
+        authRequired: tokenSecurityConfig.authRequired,
+        authConfigured: tokenSecurityConfig.authConfigured,
+        tokenTtlSeconds: tokenSecurityConfig.defaultTtlSeconds,
+        rateLimitMode: tokenSecurityConfig.rateLimit.storeMode,
       },
       method,
+      corsHeaders,
     );
     return;
   }
 
   // POST /api/livekit/token — mints scoped LiveKit participant JWT + strict model dispatch.
   if (pathname === '/api/livekit/token' && method === 'POST') {
+    let authResult;
+    try {
+      authResult = verifyBearerAuth(req.headers.authorization, tokenSecurityConfig);
+    } catch (err) {
+      if (err instanceof LiveKitTokenError) {
+        const extra = err.statusCode === 401
+          ? { 'WWW-Authenticate': 'Bearer realm="live-assistant"', ...corsHeaders }
+          : corsHeaders;
+        sendJson(res, err.statusCode, { error: err.message, code: err.code }, method, extra);
+        return;
+      }
+      sendJson(res, 500, { error: 'Erreur vérification authentification.' }, method, corsHeaders);
+      return;
+    }
+
     let body = {};
     try {
       body = await readJsonBody(req);
     } catch (err) {
       const code = err.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
-      sendJson(res, code, { error: 'Corps de requête invalide.' }, method);
+      const extra = code === 413 ? { Connection: 'close', ...corsHeaders } : corsHeaders;
+      if (code === 413) {
+        res.once('finish', () => req.destroy());
+      }
+      sendJson(res, code, { error: 'Corps de requête invalide.' }, method, extra);
       return;
     }
 
     try {
-      const payload = buildLiveKitTokenResponse(body, getLiveKitEnvConfig());
-      sendJson(res, 200, payload, method);
+      const parsedRequest = parseAndValidateTokenRequest(body, {
+        defaultTtlSeconds: tokenSecurityConfig.defaultTtlSeconds,
+      });
+      livekitRateLimiter.checkAndConsume({
+        ip: resolveClientIp(req),
+        subject: authResult.subject,
+        roomName: parsedRequest.roomName,
+      });
+      const payload = buildLiveKitTokenResponse(body, getLiveKitEnvConfig(), {
+        ttlSeconds: tokenSecurityConfig.defaultTtlSeconds,
+        authenticatedSubject: authResult.subject,
+      });
+      sendJson(res, 200, payload, method, corsHeaders);
     } catch (err) {
       if (err instanceof LiveKitTokenError) {
-        sendJson(res, err.statusCode, { error: err.message }, method);
+        const extra = err.retryAfterSeconds
+          ? { 'Retry-After': String(err.retryAfterSeconds), ...corsHeaders }
+          : corsHeaders;
+        sendJson(
+          res,
+          err.statusCode,
+          { error: err.message, ...(err.code ? { code: err.code } : {}) },
+          method,
+          extra,
+        );
       } else {
-        sendJson(res, 500, { error: 'Erreur génération jeton LiveKit.' }, method);
+        sendJson(res, 500, { error: 'Erreur génération jeton LiveKit.' }, method, corsHeaders);
       }
     }
     return;
@@ -826,6 +908,11 @@ function startServer() {
   const server = http.createServer((req, res) => {
     const method = req.method || 'GET';
     const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+
+    if (urlObj.pathname === '/healthz' && (method === 'GET' || method === 'HEAD')) {
+      sendJson(res, 200, { ok: true }, method);
+      return;
+    }
 
     if (urlObj.pathname.startsWith('/api/live/') || urlObj.pathname === '/api/livekit/token') {
       handleApiRequest(req, res, urlObj).catch(() => {

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:gemini_live/gemini_live.dart' show LiveTranscriptItem;
@@ -44,9 +45,12 @@ class LiveKitTransport extends ChangeNotifier {
   StreamSubscription<LiveKitEngineEvent>? _eventsSub;
   Timer? _statsTimer;
   Timer? _agentJoinTimeout;
+  Timer? _transcriptNotifyTimer;
 
   bool _isConnected = false;
   bool _isReconnecting = false;
+  bool _statsInFlight = false;
+  bool _userSpeaking = false;
   int _reconnectAttempt = 0;
   LiveKitAgentState _agentState = LiveKitAgentState.idle;
   bool _disposed = false;
@@ -114,11 +118,7 @@ class LiveKitTransport extends ChangeNotifier {
 
     _diagnostics.resetSessionMetrics();
     _diagnostics.setTransportMode(LiveTransportMode.livekit);
-    _diagnostics.setBackendKind(
-      tokenSourceMode == LiveKitTokenSourceMode.developmentServer
-          ? 'LiveKit Cloud · Dev Token Server (Test uniquement)'
-          : 'LiveKit Cloud · EndpointTokenSource',
-    );
+    _diagnostics.setBackendKind('LiveKit Cloud · Development Token Server');
     _diagnostics.setBackendStatus(BackendStatus.ready);
     _diagnostics.setInteractionStatus(InteractionStatus.creating);
     _diagnostics.setTokenStatus(TokenStatus.minting);
@@ -128,7 +128,8 @@ class LiveKitTransport extends ChangeNotifier {
     );
     _diagnostics.setNetworkProfileLabel(dataProfile.label);
 
-    final suffix = _clock().microsecondsSinceEpoch.toRadixString(36);
+    final suffix = _generateUniqueSessionSuffix();
+    final identityPrefix = kIsWeb ? 'web-user' : 'android-user';
     final request = LiveKitSessionConnectRequest(
       model: model.trim(),
       voice: voice,
@@ -137,16 +138,18 @@ class LiveKitTransport extends ChangeNotifier {
       agentName: agentName.trim().isEmpty
           ? LiveKitModelCatalog.defaultAgentName
           : agentName.trim(),
-      tokenSourceMode: tokenSourceMode,
-      tokenEndpointUrl: tokenEndpointUrl.trim(),
+      tokenSourceMode: LiveKitTokenSourceMode.developmentServer,
+      tokenEndpointUrl: '',
       devTokenServerId: devTokenServerId.trim(),
       roomName: 'live-assistant-$suffix',
-      participantIdentity: 'android-user-$suffix',
+      participantIdentity: '$identityPrefix-$suffix',
       participantName: 'Utilisateur',
       dataProfile: dataProfile,
       speakerphoneEnabled: speakerphoneEnabled,
       useVoiceProcessing: useVoiceProcessing,
       enableMicrophone: enableMicrophone,
+      // Leave null to target LiveKit Cloud's existing production deployment.
+      agentDeployment: null,
     );
 
     _eventsSub = _engine.events.listen(_handleEngineEvent);
@@ -198,32 +201,31 @@ class LiveKitTransport extends ChangeNotifier {
     }
   }
 
+  static final Random _secureRandom = _createSecureRandom();
+
+  static Random _createSecureRandom() {
+    try {
+      return Random.secure();
+    } on UnsupportedError {
+      return Random();
+    }
+  }
+
+  String _generateUniqueSessionSuffix() {
+    final ts = _clock().microsecondsSinceEpoch.toRadixString(36);
+    final rand = List<int>.generate(4, (_) => _secureRandom.nextInt(256))
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join();
+    return '$ts-$rand';
+  }
+
   String? _validateTokenConfig({
     required LiveKitTokenSourceMode tokenSourceMode,
     required String tokenEndpointUrl,
     required String devTokenServerId,
   }) {
-    if (tokenSourceMode == LiveKitTokenSourceMode.developmentServer) {
-      if (devTokenServerId.trim().isEmpty) {
-        return 'Renseignez l’ID du LiveKit Development Token Server dans les paramètres (mode test uniquement).';
-      }
-      return null;
-    }
-    final rawUrl = tokenEndpointUrl.trim();
-    if (rawUrl.isEmpty) {
-      return 'Configurez l’URL du serveur de jetons LiveKit dans les paramètres.';
-    }
-    final uri = Uri.tryParse(rawUrl);
-    if (uri == null || !uri.hasScheme) {
-      return 'URL du serveur de jetons LiveKit invalide.';
-    }
-    final isLocalHttp =
-        uri.scheme == 'http' &&
-        (uri.host == 'localhost' ||
-            uri.host == '127.0.0.1' ||
-            uri.host == '10.0.2.2');
-    if (uri.scheme != 'https' && !isLocalHttp) {
-      return 'Le serveur de jetons LiveKit doit utiliser HTTPS en production.';
+    if (devTokenServerId.trim().isEmpty) {
+      return 'Renseignez l’ID du LiveKit Development Token Server dans les paramètres.';
     }
     return null;
   }
@@ -287,26 +289,30 @@ class LiveKitTransport extends ChangeNotifier {
           _recordFirstAudioIfNeeded();
         }
         if (prevState == LiveKitAgentState.speaking &&
-            state == LiveKitAgentState.listening) {
+            state == LiveKitAgentState.listening &&
+            _userSpeaking) {
           _onInterruption?.call();
         }
-        notifyListeners();
+        _flushTranscriptNotify();
       case LiveKitSpeakingUpdated(:final isUser, :final speaking):
-        if (!isUser && speaking) {
+        if (isUser) {
+          final started = !_userSpeaking && speaking;
+          _userSpeaking = speaking;
+          if (started && _agentState == LiveKitAgentState.speaking) {
+            _onInterruption?.call();
+          }
+        } else if (speaking) {
           _recordFirstAudioIfNeeded();
           if (_agentState != LiveKitAgentState.speaking) {
             _agentState = LiveKitAgentState.speaking;
-            notifyListeners();
+            _flushTranscriptNotify();
           }
-        } else if (isUser &&
-            speaking &&
-            _agentState == LiveKitAgentState.speaking) {
-          _onInterruption?.call();
         }
       case LiveKitTranscriptChunk(
         :final segmentId,
         :final isUser,
         :final text,
+        :final isFinal,
         :final isIncrementalAppend,
       ):
         _upsertTranscript(
@@ -315,7 +321,11 @@ class LiveKitTransport extends ChangeNotifier {
           text: text,
           isIncrementalAppend: isIncrementalAppend,
         );
-        notifyListeners();
+        if (isFinal) {
+          _flushTranscriptNotify();
+        } else {
+          _scheduleTranscriptNotify();
+        }
       case LiveKitRoomReconnecting(:final attempt):
         _isReconnecting = true;
         _reconnectAttempt = attempt ?? (_reconnectAttempt + 1);
@@ -411,7 +421,7 @@ class LiveKitTransport extends ChangeNotifier {
           timestamp: _clock(),
         ),
       );
-      notifyListeners();
+      _flushTranscriptNotify();
       return true;
     } catch (e) {
       final safe = sanitizeSensitiveMessage(e.toString());
@@ -436,68 +446,95 @@ class LiveKitTransport extends ChangeNotifier {
     });
   }
 
+  void _scheduleTranscriptNotify() {
+    if (_disposed || _transcriptNotifyTimer != null) return;
+    _transcriptNotifyTimer = Timer(const Duration(milliseconds: 60), () {
+      _transcriptNotifyTimer = null;
+      if (!_disposed) {
+        notifyListeners();
+      }
+    });
+  }
+
+  void _flushTranscriptNotify() {
+    _transcriptNotifyTimer?.cancel();
+    _transcriptNotifyTimer = null;
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
   void _stopStatsPolling() {
     _statsTimer?.cancel();
     _statsTimer = null;
+    _statsInFlight = false;
   }
 
   Future<void> _pollStatsOnce() async {
-    if (_disposed || !_isConnected) return;
-    final stats = await _engine.collectRtpStats();
-    if (stats == null || _disposed || !_isConnected) return;
+    if (_statsInFlight || _disposed || !_isConnected) return;
+    _statsInFlight = true;
+    try {
+      final stats = await _engine.collectRtpStats();
+      if (stats == null || _disposed || !_isConnected) return;
 
-    if (stats.bytesSent != null) {
-      final delta = _lastRawBytesSent == null
-          ? stats.bytesSent!
-          : (stats.bytesSent! - _lastRawBytesSent!).clamp(0, 1 << 30);
-      _lastRawBytesSent = stats.bytesSent;
-      if (delta > 0) _bandwidth.recordSent(delta);
-    }
-    if (stats.bytesReceived != null) {
-      final delta = _lastRawBytesReceived == null
-          ? stats.bytesReceived!
-          : (stats.bytesReceived! - _lastRawBytesReceived!).clamp(0, 1 << 30);
-      _lastRawBytesReceived = stats.bytesReceived;
-      if (delta > 0) _bandwidth.recordReceived(delta);
-    }
+      if (stats.bytesSent != null) {
+        final delta = _lastRawBytesSent == null
+            ? stats.bytesSent!
+            : (stats.bytesSent! - _lastRawBytesSent!).clamp(0, 1 << 30);
+        _lastRawBytesSent = stats.bytesSent;
+        if (delta > 0) _bandwidth.recordSent(delta);
+      }
+      if (stats.bytesReceived != null) {
+        final delta = _lastRawBytesReceived == null
+            ? stats.bytesReceived!
+            : (stats.bytesReceived! - _lastRawBytesReceived!).clamp(0, 1 << 30);
+        _lastRawBytesReceived = stats.bytesReceived;
+        if (delta > 0) _bandwidth.recordReceived(delta);
+      }
 
-    final snapshot = _bandwidth.sample();
-    final codecLabel = stats.negotiatedCodec == null
-        ? null
-        : '${stats.negotiatedCodec}'
-              '${stats.clockRateHz != null ? " @ ${stats.clockRateHz! ~/ 1000} kHz" : ""}';
-    _diagnostics.setBandwidth(
-      snapshot,
-      audioJitterMs: stats.jitterMs,
-      packetsLost: stats.packetsLost,
-      packetsSent: stats.packetsSent,
-      packetsReceived: stats.packetsReceived,
-      roundTripTimeMs: stats.roundTripTimeMs,
-      negotiatedCodec: codecLabel,
-      adaptiveTierLabel: _dataProfile.opusConfig.useDtx
-          ? 'Opus DTX (${_dataProfile.label})'
-          : 'Opus continu (${_dataProfile.label})',
-      appliedAudioBitrateBps: _dataProfile.opusConfig.maxAverageBitrateBps,
-    );
+      final snapshot = _bandwidth.sample();
+      final codecLabel = stats.negotiatedCodec == null
+          ? null
+          : '${stats.negotiatedCodec}'
+                '${stats.clockRateHz != null ? " @ ${stats.clockRateHz! ~/ 1000} kHz" : ""}';
+      _diagnostics.setBandwidth(
+        snapshot,
+        audioJitterMs: stats.jitterMs,
+        packetsLost: stats.packetsLost,
+        packetsSent: stats.packetsSent,
+        packetsReceived: stats.packetsReceived,
+        roundTripTimeMs: stats.roundTripTimeMs,
+        negotiatedCodec: codecLabel,
+        adaptiveTierLabel: _dataProfile.opusConfig.useDtx
+            ? 'Opus DTX (${_dataProfile.label})'
+            : 'Opus continu (${_dataProfile.label})',
+        appliedAudioBitrateBps: _dataProfile.opusConfig.maxAverageBitrateBps,
+      );
+    } finally {
+      _statsInFlight = false;
+    }
   }
 
   void clearTranscripts() {
     if (_transcripts.isEmpty) return;
     _transcripts.clear();
     _segmentIndices.clear();
-    notifyListeners();
+    _flushTranscriptNotify();
   }
 
   Future<void> disconnect() async {
     _connectionEpoch++;
     _agentJoinTimeout?.cancel();
     _agentJoinTimeout = null;
+    _transcriptNotifyTimer?.cancel();
+    _transcriptNotifyTimer = null;
     _stopStatsPolling();
     await _eventsSub?.cancel();
     _eventsSub = null;
     await _engine.disconnect();
     _isConnected = false;
     _isReconnecting = false;
+    _userSpeaking = false;
     _reconnectAttempt = 0;
     _agentState = LiveKitAgentState.idle;
     _diagnostics.setMicTrackPhase(MediaTrackPhase.inactive);
@@ -514,6 +551,8 @@ class LiveKitTransport extends ChangeNotifier {
     _disposed = true;
     _connectionEpoch++;
     _agentJoinTimeout?.cancel();
+    _transcriptNotifyTimer?.cancel();
+    _transcriptNotifyTimer = null;
     _stopStatsPolling();
     unawaited(_eventsSub?.cancel() ?? Future<void>.value());
     unawaited(_engine.dispose());

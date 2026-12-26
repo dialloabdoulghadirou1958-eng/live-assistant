@@ -82,12 +82,15 @@ void main() {
       expect(reset.totalBytesReceived, 400);
     });
 
-    test('formats rates and totals cleanly', () {
-      expect(BandwidthMeter.formatRate(512), '512 o/s · 4 kbps');
-      expect(BandwidthMeter.formatRate(12800), '12.5 Ko/s · 102 kbps');
-      expect(BandwidthMeter.formatTotal(900), '900 o');
-      expect(BandwidthMeter.formatTotal(2048), '2.0 Ko');
-      expect(BandwidthMeter.formatTotal(2 * 1024 * 1024), '2.00 Mo');
+    test('formats decimal SI (B/KB/MB) and binary IEC (KiB/MiB) cleanly', () {
+      expect(BandwidthMeter.formatRate(512), '512 B/s · 4 kbps');
+      expect(BandwidthMeter.formatRate(12800), '12.8 KB/s · 102 kbps');
+      expect(BandwidthMeter.formatTotal(900), '900 B');
+      expect(BandwidthMeter.formatTotal(2000), '2.0 KB');
+      expect(BandwidthMeter.formatTotal(1000000), '1.00 MB');
+      expect(BandwidthMeter.formatTotalBinary(2048), '2.0 KiB');
+      expect(BandwidthMeter.formatTotalBinary(1048576), '1.00 MiB');
+      expect(BandwidthMeter.formatPerHour(1500000), '1.50 MB/h');
     });
   });
 }

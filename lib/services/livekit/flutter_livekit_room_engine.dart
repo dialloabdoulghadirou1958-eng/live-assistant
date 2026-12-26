@@ -6,7 +6,6 @@ import 'package:livekit_client/livekit_client.dart' as lk;
 
 import '../network_profile.dart';
 import '../platform_audio_route.dart';
-import '../user_settings.dart';
 import '../webrtc/gemini_connection_state.dart';
 import 'livekit_room_engine.dart';
 
@@ -58,38 +57,79 @@ class FlutterLiveKitRoomEngine implements LiveKitRoomEngine {
     }
   }
 
+  lk.CachingTokenSource? _cachedTokenSource;
+  String? _cachedTokenServerId;
+
   @override
   Future<LiveKitTokenResult> fetchToken(
     LiveKitSessionConnectRequest request,
   ) async {
+    final devServerId = request.devTokenServerId.trim();
+    if (devServerId.isEmpty) {
+      throw StateError(
+        'ID du LiveKit Development Token Server manquant. Renseignez-le dans les paramètres.',
+      );
+    }
+
     final agentMetadata = jsonEncode(request.toAgentMetadataJson());
+    final deployment = request.agentDeployment?.trim();
     final tokenOptions = lk.TokenRequestOptions(
       roomName: request.roomName,
       participantIdentity: request.participantIdentity,
       participantName: request.participantName,
       agentName: request.agentName,
       agentMetadata: agentMetadata,
+      // Leave null/empty to target LiveKit Cloud's existing production deployment.
+      agentDeployment: (deployment == null || deployment.isEmpty)
+          ? null
+          : deployment,
     );
 
-    final lk.TokenSourceConfigurable source;
-    switch (request.tokenSourceMode) {
-      case LiveKitTokenSourceMode.developmentServer:
-        debugPrint(
-          'LiveKit: utilisant DevelopmentTokenSource (MODE DEV/TEST UNIQUEMENT).',
-        );
-        source = lk.DevelopmentTokenSource(id: request.devTokenServerId);
-      case LiveKitTokenSourceMode.customEndpoint:
-        final uri = Uri.parse(request.tokenEndpointUrl);
-        source = lk.EndpointTokenSource(url: uri);
+    if (_cachedTokenSource == null || _cachedTokenServerId != devServerId) {
+      _cachedTokenServerId = devServerId;
+      _cachedTokenSource = lk.DevelopmentTokenSource(id: devServerId).cached();
     }
 
-    final response = await source.fetch(tokenOptions);
+    final lk.TokenSourceResponse response;
+    try {
+      response = await _cachedTokenSource!.fetch(tokenOptions);
+    } on lk.TokenSourceHttpException catch (e) {
+      await _cachedTokenSource?.invalidate();
+      throw StateError(_describeTokenHttpError(e.statusCode));
+    }
+
+    if (!response.hasValidToken()) {
+      await _cachedTokenSource?.invalidate();
+      throw StateError(
+        'Jeton LiveKit reçu invalide ou expiré. Vérifiez le Token Server ID.',
+      );
+    }
+
     return LiveKitTokenResult(
       serverUrl: response.serverUrl,
       participantToken: response.participantToken,
       roomName: response.roomName,
       participantName: response.participantName,
     );
+  }
+
+  static String _describeTokenHttpError(int statusCode) {
+    if (statusCode == 400) {
+      return 'Requête de jeton refusée par LiveKit Cloud (HTTP 400). Vérifiez les paramètres de session.';
+    }
+    if (statusCode == 401 || statusCode == 403) {
+      return 'Token Server ID refusé par LiveKit Cloud (HTTP $statusCode). Vérifiez que le Development Token Server est activé.';
+    }
+    if (statusCode == 404) {
+      return 'Development Token Server introuvable sur LiveKit Cloud (HTTP 404). Vérifiez le Token Server ID.';
+    }
+    if (statusCode == 429) {
+      return 'Limite de requêtes du Development Token Server atteinte (HTTP 429). Réessayez dans quelques instants.';
+    }
+    if (statusCode >= 500) {
+      return 'Development Token Server LiveKit temporairement indisponible (HTTP $statusCode).';
+    }
+    return 'Échec de récupération du jeton LiveKit (HTTP $statusCode).';
   }
 
   @override
@@ -109,10 +149,11 @@ class FlutterLiveKitRoomEngine implements LiveKitRoomEngine {
         echoCancellation: request.useVoiceProcessing,
         noiseSuppression: request.useVoiceProcessing,
         autoGainControl: request.useVoiceProcessing,
-        stopAudioCaptureOnMute: true,
+        stopAudioCaptureOnMute: false,
       ),
       defaultAudioPublishOptions: lk.AudioPublishOptions(
         dtx: opus.useDtx,
+        red: true,
         encoding: lk.AudioEncoding(maxBitrate: opus.maxAverageBitrateBps),
       ),
       defaultAudioOutputOptions: lk.AudioOutputOptions(
