@@ -44,7 +44,7 @@ const _noOpusOfferSdp =
 
 void main() {
   group('optimizeAudioSdp (RFC 7587)', () {
-    test('prioritizes Opus, sets DTX/FEC/mono/VBR/bitrate without dropping fallbacks', () {
+    test('prioritizes Opus, disables DTX and sets FEC/mono/VBR/bitrate without dropping fallbacks', () {
       final result = optimizeAudioSdp(
         _sampleOfferSdp,
         OpusTuningConfig.balanced,
@@ -53,7 +53,7 @@ void main() {
       expect(result.opusFound, isTrue);
       expect(result.opusPayloadType, '111');
       expect(result.sdp, contains('m=audio 9 UDP/TLS/RTP/SAVPF 111 0 8 126'));
-      expect(result.sdp, contains('usedtx=1'));
+      expect(result.sdp, contains('usedtx=0'));
       expect(result.sdp, contains('useinbandfec=1'));
       expect(result.sdp, contains('stereo=0'));
       expect(result.sdp, contains('sprop-stereo=0'));
