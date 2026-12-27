@@ -1651,10 +1651,11 @@ class LiveSessionManager extends ChangeNotifier {
     if (transcripts.isEmpty) return;
 
     if (!flushNow) {
-      // Debounce before cloning the full message list and deriving titles so
-      // rapid word-by-word streaming never causes main-thread GC spikes.
+      // Debounce encrypted history persistence so rapid live transcripts do
+      // not repeatedly serialize/encrypt up to 120 KB via Android Keystore
+      // every half-second during active audio streaming.
       _historySyncTimer?.cancel();
-      _historySyncTimer = Timer(const Duration(milliseconds: 450), () {
+      _historySyncTimer = Timer(const Duration(seconds: 4), () {
         _historySyncTimer = null;
         if (_disposed) return;
         unawaited(_writeCurrentConversationSnapshot(persist: true));

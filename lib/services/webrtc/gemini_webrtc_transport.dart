@@ -73,6 +73,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
   final AdaptiveBitrateController _abr;
   NetworkDataProfile _dataProfile;
   int? _lastAppliedBitrateBps;
+  int? _lastAttemptedBitrateBps;
   bool _statsInFlight = false;
 
   int _generation = 0;
@@ -134,6 +135,7 @@ class GeminiWebRTCTransport extends ChangeNotifier {
     _bandwidthMeter.reset();
     _abr.reset();
     _lastAppliedBitrateBps = null;
+    _lastAttemptedBitrateBps = null;
     _diagnostics.resetSessionMetrics();
     _diagnostics.setNetworkProfileLabel(_dataProfile.label);
     _diagnostics.setTransportMode(LiveTransportMode.webrtc);
@@ -271,14 +273,6 @@ class GeminiWebRTCTransport extends ChangeNotifier {
       }
       _startStatsPolling(gen);
       await engine.setSpeakerphoneOn(_speakerphoneOn);
-      // Settle re-apply defeats late AudioSwitch / AVAudioSession overrides.
-      unawaited(
-        Future<void>.delayed(const Duration(milliseconds: 350), () async {
-          if (_isCurrent(gen) && _isConnected && identical(_engine, engine)) {
-            await engine.setSpeakerphoneOn(_speakerphoneOn);
-          }
-        }),
-      );
       notifyListeners();
       return null;
     } on GeminiBackendException catch (e) {
@@ -678,7 +672,8 @@ class GeminiWebRTCTransport extends ChangeNotifier {
         roundTripTimeMs: stats.roundTripTimeMs,
       );
       if (decision.changed ||
-          _lastAppliedBitrateBps != decision.targetBitrateBps) {
+          _lastAttemptedBitrateBps != decision.targetBitrateBps) {
+        _lastAttemptedBitrateBps = decision.targetBitrateBps;
         final applied = await engine.setMaxAudioBitrate(
           decision.targetBitrateBps,
         );

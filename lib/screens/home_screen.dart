@@ -1645,9 +1645,10 @@ class _ConnectedComposerDockState extends State<ConnectedComposerDock> {
     final hPad = narrow ? AppSpace.md : AppSpace.xl;
     final canSend = widget.enabled && _hasText;
 
+    final useBlur = kIsWeb || defaultTargetPlatform != TargetPlatform.android;
     final capsuleFill = colors.isDark
-        ? const Color(0xFF0E1118).withValues(alpha: 0.78)
-        : Colors.white.withValues(alpha: 0.88);
+        ? const Color(0xFF0E1118).withValues(alpha: useBlur ? 0.78 : 0.92)
+        : Colors.white.withValues(alpha: useBlur ? 0.88 : 0.95);
     final dividerColor = colors.isDark
         ? Colors.white.withValues(alpha: 0.10)
         : colors.border.withValues(alpha: 0.85);
@@ -1711,58 +1712,59 @@ class _ConnectedComposerDockState extends State<ConnectedComposerDock> {
                   accent: colors.accent,
                   borderFallback: colors.border,
                 ),
-                child: ClipRRect(
-                  borderRadius: radius,
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                    child: Container(
-                      constraints: const BoxConstraints(
-                        minHeight: 56,
-                        maxHeight: 120,
-                      ),
-                      decoration: BoxDecoration(
-                        color: capsuleFill,
-                        borderRadius: radius,
-                        gradient: colors.isDark
-                            ? LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  Colors.white.withValues(alpha: 0.055),
-                                  Colors.transparent,
-                                ],
-                                stops: const [0.0, 0.42],
-                              )
-                            : null,
-                      ),
-                      padding: EdgeInsets.fromLTRB(
-                        narrow ? 16 : 20,
-                        4,
-                        5,
-                        4,
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: widget.controller,
-                              focusNode: _focusNode,
-                              enabled: widget.enabled,
-                              minLines: 1,
-                              maxLines: 3,
-                              scrollPadding: const EdgeInsets.only(bottom: 112),
-                              style: AppText.input.copyWith(
-                                color: colors.ink,
-                                fontSize: 15,
-                                height: 1.38,
-                              ),
-                              cursorColor: colors.accent,
-                              textInputAction: TextInputAction.send,
-                              textCapitalization: TextCapitalization.sentences,
-                              onSubmitted: (_) {
-                                if (canSend) widget.onSend();
-                              },
+                child: RepaintBoundary(
+                  child: ClipRRect(
+                    borderRadius: radius,
+                    child: _MaybeBlur(
+                      enabled: useBlur,
+                      child: Container(
+                        constraints: const BoxConstraints(
+                          minHeight: 56,
+                          maxHeight: 120,
+                        ),
+                        decoration: BoxDecoration(
+                          color: capsuleFill,
+                          borderRadius: radius,
+                          gradient: colors.isDark
+                              ? LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.white.withValues(alpha: 0.055),
+                                    Colors.transparent,
+                                  ],
+                                  stops: const [0.0, 0.42],
+                                )
+                              : null,
+                        ),
+                            padding: EdgeInsets.fromLTRB(
+                              narrow ? 16 : 20,
+                              4,
+                              5,
+                              4,
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: widget.controller,
+                                    focusNode: _focusNode,
+                                    enabled: widget.enabled,
+                                    minLines: 1,
+                                    maxLines: 3,
+                                    scrollPadding: const EdgeInsets.only(bottom: 112),
+                                    style: AppText.input.copyWith(
+                                      color: colors.ink,
+                                      fontSize: 15,
+                                      height: 1.38,
+                                    ),
+                                    cursorColor: colors.accent,
+                                    textInputAction: TextInputAction.send,
+                                    textCapitalization: TextCapitalization.sentences,
+                                    onSubmitted: (_) {
+                                      if (canSend) widget.onSend();
+                                    },
                               decoration: InputDecoration(
                                 hintText: 'Écrire à Gemini…',
                                 hintStyle: AppText.input.copyWith(
@@ -1818,6 +1820,23 @@ class _ConnectedComposerDockState extends State<ConnectedComposerDock> {
           ),
         ),
       ),
+      ),
+    );
+  }
+}
+
+class _MaybeBlur extends StatelessWidget {
+  const _MaybeBlur({required this.enabled, required this.child});
+
+  final bool enabled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!enabled) return child;
+    return BackdropFilter(
+      filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+      child: child,
     );
   }
 }

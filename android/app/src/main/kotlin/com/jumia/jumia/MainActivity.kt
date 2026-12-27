@@ -31,7 +31,8 @@ class MainActivity : FlutterActivity() {
                 "configureVoiceRoute" -> {
                     val preferSpeaker = call.argument<Boolean>("preferSpeaker") ?: true
                     val preferBluetooth = call.argument<Boolean>("preferBluetooth") ?: true
-                    configureVoiceRoute(preferSpeaker, preferBluetooth)
+                    val requestFocus = call.argument<Boolean>("requestFocus") ?: true
+                    configureVoiceRoute(preferSpeaker, preferBluetooth, requestFocus)
                     result.success(null)
                 }
 
@@ -72,12 +73,20 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun configureVoiceRoute(preferSpeaker: Boolean, preferBluetooth: Boolean) {
+    private fun configureVoiceRoute(
+        preferSpeaker: Boolean,
+        preferBluetooth: Boolean,
+        requestFocus: Boolean,
+    ) {
         val audioManager =
             applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        requestVoiceFocus(audioManager)
+        if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        }
+        if (requestFocus) {
+            requestVoiceFocus(audioManager)
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val devices = audioManager.availableCommunicationDevices
@@ -93,15 +102,18 @@ class MainActivity : FlutterActivity() {
                     device.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
                 }
             }
-            if (targetDevice != null) {
+            if (targetDevice != null &&
+                audioManager.communicationDevice?.id != targetDevice.id
+            ) {
                 audioManager.setCommunicationDevice(targetDevice)
             }
-            @Suppress("DEPRECATION")
-            audioManager.isSpeakerphoneOn = preferSpeaker && externalHeadset == null
         } else {
             val hasExternalHeadset = preferBluetooth && hasLegacyExternalHeadset(audioManager)
+            val shouldUseSpeaker = preferSpeaker && !hasExternalHeadset
             @Suppress("DEPRECATION")
-            audioManager.isSpeakerphoneOn = preferSpeaker && !hasExternalHeadset
+            if (audioManager.isSpeakerphoneOn != shouldUseSpeaker) {
+                audioManager.isSpeakerphoneOn = shouldUseSpeaker
+            }
         }
     }
 
@@ -110,10 +122,13 @@ class MainActivity : FlutterActivity() {
             applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             audioManager.clearCommunicationDevice()
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.isSpeakerphoneOn = false
         }
-        @Suppress("DEPRECATION")
-        audioManager.isSpeakerphoneOn = false
-        audioManager.mode = AudioManager.MODE_NORMAL
+        if (audioManager.mode != AudioManager.MODE_NORMAL) {
+            audioManager.mode = AudioManager.MODE_NORMAL
+        }
         abandonVoiceFocus(audioManager)
     }
 
@@ -149,12 +164,13 @@ class MainActivity : FlutterActivity() {
                     .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
-                focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                     .setAudioAttributes(attrs)
                     .setAcceptsDelayedFocusGain(true)
                     .build()
+                focusRequest = req
+                audioManager.requestAudioFocus(req)
             }
-            focusRequest?.let { audioManager.requestAudioFocus(it) }
         } else {
             @Suppress("DEPRECATION")
             audioManager.requestAudioFocus(

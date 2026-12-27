@@ -31,7 +31,10 @@ class FlutterLiveKitRoomEngine implements LiveKitRoomEngine {
   final Future<void> Function() _clearVoiceRoute;
 
   static Future<void> _defaultConfigureVoiceRoute(bool speaker) =>
-      PlatformAudioRoute.configureVoiceRoute(preferSpeaker: speaker);
+      PlatformAudioRoute.configureVoiceRoute(
+        preferSpeaker: speaker,
+        requestFocus: false,
+      );
 
   final _events = StreamController<LiveKitEngineEvent>.broadcast();
   lk.Room? _room;

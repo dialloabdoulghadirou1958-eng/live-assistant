@@ -25,12 +25,14 @@ class PlatformAudioRoute {
   static Future<void> configureVoiceRoute({
     required bool preferSpeaker,
     bool preferBluetooth = true,
+    bool requestFocus = true,
   }) async {
     if (!_isMobileNative) return;
     try {
       await _channel.invokeMethod<void>('configureVoiceRoute', <String, Object>{
         'preferSpeaker': preferSpeaker,
         'preferBluetooth': preferBluetooth,
+        'requestFocus': requestFocus,
       });
     } on MissingPluginException {
       // Expected in widget/unit tests or unsupported embedders.

@@ -424,8 +424,25 @@ class _CrystalSpherePainter extends CustomPainter {
   final bool reducedMotion;
   final bool idleMotion;
 
-  static const int _ribbonCount = 15;
-  static const int _samples = 46;
+  static const int _ribbonCount = 11;
+  static const int _samples = 34;
+
+  static final List<double> _rimTapers = List<double>.generate(
+    _samples + 1,
+    (i) {
+      final xNorm = (i / _samples) * 2.0 - 1.0;
+      return math.pow((1.0 - xNorm * xNorm).clamp(0.0, 1.0), 0.38).toDouble();
+    },
+    growable: false,
+  );
+  static final List<double> _coreRimTapers = List<double>.generate(
+    _samples + 1,
+    (i) {
+      final xNorm = (i / _samples) * 2.0 - 1.0;
+      return math.pow((1.0 - xNorm * xNorm).clamp(0.0, 1.0), 0.34).toDouble();
+    },
+    growable: false,
+  );
 
   // Deterministic luminous micro-specks drifting inside the lower/mid sphere.
   static final List<_Particle> _particles = List<_Particle>.generate(26, (i) {
@@ -717,9 +734,7 @@ class _CrystalSpherePainter extends CustomPainter {
         // Dual-peak sculpted envelope matching the reference sphere:
         // pinched subtly near glass rim, dramatic left & right crests, elegant
         // dipped saddle in the center.
-        final rimTaper = math
-            .pow((1.0 - xNorm * xNorm).clamp(0.0, 1.0), 0.38)
-            .toDouble();
+        final rimTaper = _rimTapers[i];
         final dualPeak =
             0.35 +
             0.80 *
@@ -785,9 +800,7 @@ class _CrystalSpherePainter extends CustomPainter {
     for (var i = 0; i <= _samples; i++) {
       final u = i / _samples;
       final xNorm = u * 2.0 - 1.0;
-      final rimTaper = math
-          .pow((1.0 - xNorm * xNorm).clamp(0.0, 1.0), 0.34)
-          .toDouble();
+      final rimTaper = _coreRimTapers[i];
       final coreWave =
           (math.sin(xNorm * math.pi * 2.15 + corePhase) * 0.42 +
               math.sin(xNorm * math.pi * 1.1 - coreSubPhase) * 0.22) *

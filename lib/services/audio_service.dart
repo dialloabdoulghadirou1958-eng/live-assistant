@@ -24,8 +24,8 @@ import 'web_audio_helper.dart';
 /// just before a barge-in can never resurrect the interrupted response.
 class AudioService implements LiveAudioService {
   /// Target pre-buffer before playback unpauses (SoLoud defaults to 2.0 s).
-  /// 220 ms absorbs typical mobile Wi-Fi/4G jitter without stalling mid-word.
-  static const double _bufferingTimeNeedsSeconds = 0.22;
+  /// 340 ms absorbs bursty mobile Wi-Fi/4G WebSocket delivery without stalling mid-word.
+  static const double _bufferingTimeNeedsSeconds = 0.34;
 
   /// Upper bound for the continuous playback buffer (SoLoud defaults to 100 MB).
   static const Duration _maxBufferSizeDuration = Duration(seconds: 30);
@@ -159,9 +159,6 @@ class AudioService implements LiveAudioService {
           return 'Permission micro refusée.';
         }
       }
-      await PlatformAudioRoute.configureVoiceRoute(
-        preferSpeaker: _speakerphoneOn,
-      );
       final stream = await recorder.startStream(
         RecordConfig(
           encoder: AudioEncoder.pcm16bits,
@@ -187,11 +184,11 @@ class AudioService implements LiveAudioService {
           ),
         ),
       );
-      // Re-apply native route after AudioRecord starts so OEM HALs (e.g.
-      // Samsung One UI) do not drop back to the handset earpiece, while still
-      // yielding to Bluetooth/wired headsets when connected.
+      // Apply native route once after AudioRecord starts (without stealing
+      // focus or calling deprecated isSpeakerphoneOn on Android 12+).
       await PlatformAudioRoute.configureVoiceRoute(
         preferSpeaker: _speakerphoneOn,
+        requestFocus: false,
       );
       _micSub = stream.listen(
         (chunk) {

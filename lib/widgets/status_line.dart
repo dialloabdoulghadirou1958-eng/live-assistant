@@ -125,16 +125,22 @@ class _StatusLineState extends State<StatusLine>
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       for (var i = 0; i < 3; i++)
-                        Container(
-                          width: 2.5,
-                          height: active
-                              ? 4.0 +
-                                    9.0 *
-                                        (0.5 + 0.5 * math.sin(wave + i * 1.35))
-                              : (i == 1 ? 10.0 : 5.5),
-                          decoration: BoxDecoration(
-                            color: glyphColor,
-                            borderRadius: BorderRadius.circular(2),
+                        Transform.scale(
+                          scaleY: active
+                              ? (4.0 +
+                                        9.0 *
+                                            (0.5 +
+                                                0.5 *
+                                                    math.sin(wave + i * 1.35))) /
+                                    13.0
+                              : ((i == 1 ? 10.0 : 5.5) / 13.0),
+                          child: Container(
+                            width: 2.5,
+                            height: 13.0,
+                            decoration: BoxDecoration(
+                              color: glyphColor,
+                              borderRadius: BorderRadius.circular(2),
+                            ),
                           ),
                         ),
                     ],

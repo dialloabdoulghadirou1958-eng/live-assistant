@@ -256,9 +256,12 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
           ),
         );
       }
-      await PlatformAudioRoute.configureVoiceRoute(
-        preferSpeaker: preferSpeaker,
-      );
+      if (defaultTargetPlatform != TargetPlatform.android) {
+        await PlatformAudioRoute.configureVoiceRoute(
+          preferSpeaker: preferSpeaker,
+          requestFocus: false,
+        );
+      }
     } catch (e) {
       debugPrint('WebRTC pre-session audio config failed (${e.runtimeType})');
     }
@@ -332,7 +335,10 @@ class FlutterWebRtcEngine implements GeminiWebRtcEngine {
       } else {
         await Helper.setSpeakerphoneOn(false);
       }
-      await PlatformAudioRoute.configureVoiceRoute(preferSpeaker: enabled);
+      await PlatformAudioRoute.configureVoiceRoute(
+        preferSpeaker: enabled,
+        requestFocus: false,
+      );
     } catch (e) {
       debugPrint('Speakerphone toggle failed (${e.runtimeType})');
     }

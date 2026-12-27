@@ -162,26 +162,26 @@ class OpusTuningConfig {
   );
 
   /// Balanced default: superwideband speech at 24 kbps, 20 ms low-latency
-  /// framing, DTX + FEC enabled.
+  /// framing, FEC enabled, DTX disabled to prevent voice-agent onset clipping.
   static const balanced = OpusTuningConfig(
     maxAverageBitrateBps: 24000,
     mediumBitrateBps: 18000,
     minBitrateBps: 14000,
     maxPlaybackRateHz: 24000,
-    useDtx: true,
+    useDtx: false,
     useInbandFec: true,
     stereo: false,
     cbr: false,
   );
 
   /// High quality for Wi-Fi: fullband speech ceiling at 36 kbps, 20 ms
-  /// framing, DTX + FEC still active so silence consumes almost nothing.
+  /// framing, FEC enabled, DTX disabled for seamless turn transitions.
   static const highQuality = OpusTuningConfig(
     maxAverageBitrateBps: 36000,
     mediumBitrateBps: 28000,
     minBitrateBps: 20000,
     maxPlaybackRateHz: 48000,
-    useDtx: true,
+    useDtx: false,
     useInbandFec: true,
     stereo: false,
     cbr: false,
@@ -291,10 +291,10 @@ class WebSocketAudioProfile {
     compressionPolicy: WsCompressionPolicy.off,
   );
 
-  /// Wi-Fi / maximum naturalness: gentler threshold and longer hangover while
-  /// still eliminating sustained dead-air silence.
+  /// Wi-Fi / maximum naturalness: let Gemini's server-side VAD own turn
+  /// boundaries with zero client-side silence gating or mid-sentence cuts.
   static const highQuality = WebSocketAudioProfile(
-    silenceGateEnabled: true,
+    silenceGateEnabled: false,
     speechThresholdRms: 0.008,
     hangoverDuration: Duration(milliseconds: 1100),
     preRollFrames: 3,
